@@ -3,31 +3,41 @@
 import json
 import math
 import os
+import re
 import signal
 import subprocess
 import tempfile
 import threading
 import time
 import uuid
+import xml.etree.ElementTree as ET
+from contextlib import nullcontext
 import yaml
 
 import rclpy
-from ament_index_python.packages import get_package_prefix
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from geometry_msgs.msg import PointStamped, Pose, PoseWithCovarianceStamped, Twist
 from nav2_colregs_msgs.msg import TrackedShip, TrackedShipList
+from nav_msgs.msg import OccupancyGrid
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.clock import JumpThreshold
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, DurabilityPolicy
 from std_msgs.msg import String
+from visualization_msgs.msg import Marker, MarkerArray
 from usv_interfaces.srv import (
     SpawnDynamicShip, DeleteDynamicShip, ClearDynamicShips,
-    SetDynamicShipConfig,
+    SetDynamicShipConfig, ListDynamicShipModels,
+)
+from usv_interfaces.msg import BuoyArray, DynamicShipModelInfo, DynamicShipObservation, DynamicShipSnapshot
+from usv_sim_full.dynamic_ship_catalog import (
+    LEGACY_MODELS, ShipCatalog, check_water_footprint, rectangles_overlap,
 )
 from usv_sim_full.pose_feedback import (
-    PoseTracker, fresh_sample, is_feedback_fresh_ns, yaw_from_quaternion,
+    PoseTracker, is_feedback_fresh_ns, yaw_from_quaternion,
 )
 
 
@@ -251,8 +261,10 @@ class GazeboPoseCache:
 
 class DynamicShip:
     def __init__(self, model_name, target_id, pose, half_distance, shape, speed, color,
-                 mesh_profile, node, config_base_dir, world_name):
+                 mesh_profile, node, config_base_dir='', world_name='',
+                 model_spec=None, is_virtual=False):
         self.model_name = model_name
+        self.is_virtual = is_virtual
         self.target_id = target_id
         self.shape = shape
         self.speed = speed
@@ -262,22 +274,18 @@ class DynamicShip:
         self.node = node
         self.config_base_dir = config_base_dir
         self.world_name = world_name
+        self.model_spec = model_spec
+        self._fleet_turning = False
 
         x = pose.position.x
         y = pose.position.y
 
-        def quat_to_yaw(q):
-            return math.atan2(
-                2.0 * (q.w * q.z + q.x * q.y),
-                1.0 - 2.0 * (q.y * q.y + q.z * q.z)
-            )
-
-        spawn_yaw = quat_to_yaw(pose.orientation)
+        q = pose.orientation
+        spawn_yaw = yaw_from_quaternion(q.x, q.y, q.z, q.w)
         self.spawn_yaw = spawn_yaw
         self.actual_yaw = spawn_yaw
         self.pose_tracker = PoseTracker()
         self.feedback_fresh = False
-        self.feedback_stamp_sec = None
 
         total_dist = 2.0 * half_distance
         self.waypoint_a = (x, y)
@@ -288,6 +296,7 @@ class DynamicShip:
 
         self.current_x = x
         self.current_y = y
+        self.last_world_velocity = (0.0, 0.0)
         self.direction = 1
         self._turning_remaining = 0.0
         self.bridge_process = None
@@ -295,11 +304,15 @@ class DynamicShip:
         self._publisher_lock = threading.Lock()
         self._closed = False
 
-        self.cmd_vel_pub = node.create_publisher(
-            Twist, f'/model/{model_name}/cmd_vel', 10)
+        self.cmd_vel_pub = None
+        if not self.is_virtual:
+            self.cmd_vel_pub = node.create_publisher(
+                Twist, f'/model/{model_name}/cmd_vel', 10)
 
     def start_bridge(self):
         """Start the actual bridge executable and own its child PID."""
+        if self.is_virtual:
+            raise RuntimeError('virtual ships do not use a Gazebo bridge')
         with self._bridge_lock, self._publisher_lock:
             if self._closed or self.bridge_process is not None:
                 raise RuntimeError('Bridge already started or ship already retired')
@@ -356,30 +369,15 @@ class DynamicShip:
         :return: True if published, False if the ship has retired.
         """
         with self._publisher_lock:
-            if self._closed:
+            if self._closed or self.is_virtual or self.cmd_vel_pub is None:
                 return False
             self.cmd_vel_pub.publish(twist)
             return True
-
-    def sync_from_feedback(self, sample, now_sec, timeout_sec):
-        """用 Gazebo 实测位姿覆盖内部积分状态，返回反馈是否有效。"""
-        sample = fresh_sample(sample, now_sec, timeout_sec)
-        if sample is None:
-            self.feedback_fresh = False
-            return False
-        self.current_x = sample[0]
-        self.current_y = sample[1]
-        self.actual_yaw = sample[2]
-        self.feedback_stamp_sec = sample[3]
-        self.pose_tracker.update(sample[0], sample[1], sample[3])
-        self.feedback_fresh = True
-        return True
 
     def reset_feedback(self):
         """Reset observation history while preserving physical motion and ownership."""
         self.pose_tracker.reset()
         self.feedback_fresh = False
-        self.feedback_stamp_sec = None
 
     def sync_from_feedback_ns(self, sample, now_ns, timeout_sec):
         """Use exact-time measured feedback for control and tracked publication.
@@ -398,7 +396,6 @@ class DynamicShip:
             return self.feedback_fresh
         self.pose_tracker.update_ns(sample[0], sample[1], sample[3], timeout_sec)
         self.current_x, self.current_y, self.actual_yaw = sample[:3]
-        self.feedback_stamp_sec = sample[3] * 1e-9
         self.feedback_fresh = True
         return True
 
@@ -415,8 +412,12 @@ class DynamicShip:
         return twist
 
     def compute_cmd_vel(self, dt, predict=True):
+        if (not self.is_virtual and self.model_spec is not None and
+                self.model_spec.backend == 'fleet_sdf'):
+            return self._compute_fleet_cmd_vel()
         if self._turning_remaining > 0.0:
             self._turning_remaining -= dt
+            self.last_world_velocity = (0.0, 0.0)
             twist = Twist()
             twist.linear.x = 0.0
             twist.angular.x = 1.0
@@ -450,10 +451,39 @@ class DynamicShip:
             vx = 0.0
             vy = 0.0
 
+        self.last_world_velocity = (vx, vy)
         if predict:
             self.current_x += vx * dt
             self.current_y += vy * dt
         return self.world_twist_to_body(vx, vy)
+
+    def _compute_fleet_cmd_vel(self):
+        # Large ships must not use a fixed one-second/0.5 m turn assumption.
+        if not self.feedback_fresh:
+            return Twist()
+        target = self.waypoint_b if self.direction > 0 else self.waypoint_a
+        dx, dy = target[0]-self.current_x, target[1]-self.current_y
+        distance = math.hypot(dx, dy)
+        arrival = min(max(.5, self.model_spec.length*.02), 10., self.half_distance*.25)
+        if not self._fleet_turning and distance <= arrival:
+            self.direction *= -1
+            target = self.waypoint_b if self.direction > 0 else self.waypoint_a
+            dx, dy = target[0]-self.current_x, target[1]-self.current_y
+            distance = math.hypot(dx, dy)
+            self._fleet_turning = True
+        self.spawn_yaw = math.atan2(dy, dx)
+        error = math.atan2(math.sin(self.spawn_yaw-self.actual_yaw),
+                           math.cos(self.spawn_yaw-self.actual_yaw))
+        if self._fleet_turning and abs(error) < .10:
+            self._fleet_turning = False
+        command = Twist()
+        command.angular.x = 1.0
+        command.angular.y = self.spawn_yaw
+        if not self._fleet_turning:
+            # A dimension-independent, conservative test braking acceleration;
+            # not a claim of calibrated full-scale vessel manoeuvrability.
+            command.linear.x = min(self.speed, math.sqrt(.2*max(distance-arrival*.5, 0.)))
+        return command
 
     def get_current_pose(self):
         pose = Pose()
@@ -468,6 +498,10 @@ class DynamicShip:
         return pose
 
     def get_current_twist(self):
+        if self.is_virtual:
+            twist = Twist()
+            twist.linear.x, twist.linear.y = self.last_world_velocity
+            return twist
         if self.feedback_fresh:
             vx, vy = self.pose_tracker.velocity
             twist = Twist()
@@ -496,10 +530,29 @@ class DynamicShipManager(Node):
         self.declare_parameter('world_name', 'sydney_regatta')
         self.declare_parameter('default_mesh_profile', '')
         self.declare_parameter('config_base_dir', '')
+        self.declare_parameter('backend', 'gazebo')
 
         self.world_name = self.get_parameter('world_name').get_parameter_value().string_value
         self.default_mesh_profile = self.get_parameter('default_mesh_profile').get_parameter_value().string_value
         self.config_base_dir = self.get_parameter('config_base_dir').get_parameter_value().string_value
+        self.backend = self.get_parameter(
+            'backend').get_parameter_value().string_value.strip().lower()
+        if self.backend not in ('gazebo', 'virtual'):
+            raise ValueError('backend must be gazebo or virtual')
+
+        self.declare_parameter('model_catalog', os.path.join(
+            get_package_share_directory('usv_sim_full'), 'description/models/target_fleet/catalog.json'))
+        self.declare_parameter('fleet_spawn_check_map', True)
+        self.declare_parameter('ownship_model', 'usv_1')
+        self._catalog_error = ''
+        self._spawn_map = None
+        self._buoy_snapshot = None
+        try:
+            self.catalog = ShipCatalog(self.get_parameter('model_catalog').value)
+        except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as error:
+            self.catalog = None
+            self._catalog_error = str(error)
+            self.get_logger().warning(f'Fleet catalog unavailable; legacy targets remain available: {error}')
 
         if not self.config_base_dir:
             self.config_base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -507,13 +560,16 @@ class DynamicShipManager(Node):
         self.declare_parameter('heading_deg', 0.0)
         self.declare_parameter('speed', 3.0)
         self.declare_parameter('shape', 'mesh_profile')
+        self._selected_model_id = {
+            'mesh_profile': 'legacy_10m', 'box': 'debug_box', 'cylinder': 'debug_cylinder',
+        }.get(self.get_parameter('shape').value, 'legacy_10m')
         self.declare_parameter('half_distance', 100.0)
         self.declare_parameter('pose_feedback_timeout', 1.0)
         self.declare_parameter(
             'spawn_pose_topic', '/dynamic_ship/spawn_pose',
             ParameterDescriptor(
                 read_only=True,
-                description='RViz Pose Estimate input; map XY and drag yaw select TS placement'))
+                description='RViz dynamic ship drag input; map XY and arrow yaw select TS placement'))
         spawn_pose_topic = self.get_parameter('spawn_pose_topic').get_parameter_value().string_value
         if not spawn_pose_topic.strip():
             raise ValueError('spawn_pose_topic must be nonempty')
@@ -522,13 +578,28 @@ class DynamicShipManager(Node):
             self.get_parameter('pose_feedback_timeout').get_parameter_value().double_value)
         if not math.isfinite(self.pose_feedback_timeout) or self.pose_feedback_timeout <= 0:
             raise ValueError('pose_feedback_timeout must be finite and positive')
+        self.declare_parameter('publish_markers', True)
+        self.declare_parameter('marker_topic', '/dynamic_ship/markers')
+        self.declare_parameter(
+            'virtual_spawn_topic', '/dynamic_ship/virtual_clicked_point')
+        self.publish_markers = (
+            self.get_parameter('publish_markers').get_parameter_value().bool_value)
+        self.marker_topic = self.get_parameter('marker_topic').get_parameter_value().string_value
+        self.virtual_spawn_topic = (
+            self.get_parameter('virtual_spawn_topic').get_parameter_value().string_value)
+        if not self.marker_topic.strip() or not self.virtual_spawn_topic.strip():
+            raise ValueError('marker_topic and virtual_spawn_topic must be nonempty')
+        self._published_marker_ids = set()
         self._clock_reset = threading.Event()
         self._clock_jump_handle = self.get_clock().create_jump_callback(
             JumpThreshold(min_forward=None, min_backward=Duration(nanoseconds=-1), on_clock_change=True),
             post_callback=lambda jump: self._clock_reset.set())
-        self.gz_pose_cache = GazeboPoseCache(
-            self.world_name, self.get_logger(), lambda: self.get_clock().now().nanoseconds,
-            pose_feedback_timeout=self.pose_feedback_timeout)
+        self.gz_pose_cache = None
+        if self.backend == 'gazebo':
+            self.gz_pose_cache = GazeboPoseCache(
+                self.world_name, self.get_logger(),
+                lambda: self.get_clock().now().nanoseconds,
+                pose_feedback_timeout=self.pose_feedback_timeout)
 
         self.ships = {}
         self._ships_lock = threading.Lock()
@@ -555,28 +626,55 @@ class DynamicShipManager(Node):
 
         self.tracked_pub = self.create_publisher(
             TrackedShipList, '/dynamic_ship/tracked_ships', 10)
+        self.snapshot_pub = self.create_publisher(
+            DynamicShipSnapshot, '/dynamic_ship/snapshot', 10)
+        self.marker_pub = None
+        if self.publish_markers:
+            self.marker_pub = self.create_publisher(
+                MarkerArray, self.marker_topic, 10)
 
         # With two executor threads, control and /clock can share the available
         # worker while the other waits in the lifecycle group.
         self.control_group = MutuallyExclusiveCallbackGroup()
         self.timer = self.create_timer(
             self.dt, self.control_loop, callback_group=self.control_group)
-        self.scene_timer = self.create_timer(
-            1.0, self.reconcile_gazebo_models, callback_group=self.lifecycle_group)
+        self.scene_timer = None
+        if self.backend == 'gazebo':
+            self.scene_timer = self.create_timer(
+                1.0, self.reconcile_gazebo_models, callback_group=self.lifecycle_group)
 
         self._ship_counter = 0
 
-        self.click_sub = self.create_subscription(
-            PointStamped, '/clicked_point', self.on_clicked_point, 10,
+        self.spawn_point_sub = self.create_subscription(
+            PointStamped, '/dynamic_ship/spawn_point', self.on_spawn_point, 10,
             callback_group=self.lifecycle_group)
         self.spawn_pose_sub = self.create_subscription(
             PoseWithCovarianceStamped, spawn_pose_topic, self.on_spawn_pose, 10,
             callback_group=self.lifecycle_group)
+        self.virtual_click_sub = self.create_subscription(
+            PointStamped, self.virtual_spawn_topic,
+            lambda msg: self.on_spawn_point(msg, virtual=True), 10,
+            callback_group=self.lifecycle_group)
+        self.virtual_pose_sub = self.create_subscription(
+            PoseWithCovarianceStamped, '/dynamic_ship/virtual_spawn_pose',
+            lambda msg: self.on_spawn_pose(msg, virtual=True), 10,
+            callback_group=self.lifecycle_group)
         self.get_logger().info(f'RViz TS pose input: {spawn_pose_topic} (map XY and drag heading)')
+        self.get_logger().info(f'Virtual TS input: {self.virtual_spawn_topic}')
 
         self.config_srv = self.create_service(
             SetDynamicShipConfig, '/dynamic_ship/set_config',
             self.on_set_config, callback_group=self.lifecycle_group)
+        self.models_srv = self.create_service(
+            ListDynamicShipModels, '/dynamic_ship/models', self.on_list_models,
+            callback_group=self.lifecycle_group)
+        self.map_sub = self.create_subscription(
+            OccupancyGrid, '/map', self._on_map,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            callback_group=self.control_group)
+        self.buoy_sub = self.create_subscription(
+            BuoyArray, '/dynamic_buoy/buoys', self._on_buoys, 10,
+            callback_group=self.control_group)
 
         self.names_pub = self.create_publisher(
             String, '/dynamic_ship/names', 10)
@@ -585,40 +683,152 @@ class DynamicShipManager(Node):
         return (
             self.get_parameter('heading_deg').get_parameter_value().double_value,
             self.get_parameter('speed').get_parameter_value().double_value,
-            self.get_parameter('shape').get_parameter_value().string_value,
+            self._selected_model_id,
             self.get_parameter('half_distance').get_parameter_value().double_value,
         )
 
-    def on_set_config(self, request, response):
-        try:
-            self.set_parameters([
-                rclpy.parameter.Parameter(
-                    'heading_deg', value=request.heading_deg),
-                rclpy.parameter.Parameter(
-                    'speed', value=request.speed),
-                rclpy.parameter.Parameter(
-                    'shape', value=request.shape),
-                rclpy.parameter.Parameter(
-                    'half_distance', value=request.half_distance),
-            ])
-            response.success = True
-            response.message = 'config updated'
-        except Exception as e:
-            response.success = False
-            response.message = str(e)
+    def _get_model(self, model_id):
+        if self.catalog is not None:
+            return self.catalog.get(model_id)
+        for model in LEGACY_MODELS:
+            if model.model_id == model_id:
+                return model
+        raise ValueError(f'Unknown/unavailable vessel model: {model_id}; {self._catalog_error}')
+
+    @staticmethod
+    def _validate_motion(heading, speed, half_distance):
+        if (not all(math.isfinite(v) for v in (heading, speed, half_distance)) or
+                not 0 <= speed <= 20 or not 0 < half_distance <= 10000):
+            raise ValueError('Need finite heading, 0..20 m/s speed and 0..10000 m half_distance')
+
+    def on_list_models(self, request, response):
+        response.success = True
+        response.message = self._catalog_error or 'Installed model catalog'
+        response.default_model_id = 'legacy_10m'
+        models = self.catalog.models.values() if self.catalog is not None else LEGACY_MODELS
+        for model in models:
+            info = DynamicShipModelInfo()
+            for field in ('model_id', 'display_name', 'category', 'length', 'beam', 'height', 'draft', 'recommended_speed'):
+                setattr(info, field, getattr(model, field))
+            response.models.append(info)
         return response
 
-    def on_clicked_point(self, msg):
-        heading_deg, speed, shape, half_dist = self._read_config()
+    def on_set_config(self, request, response):
+        try:
+            model = self._get_model(request.model_id.strip() or 'legacy_10m')
+            self._validate_motion(request.heading_deg, request.speed, request.half_distance)
+            result = self.set_parameters_atomically([
+                rclpy.parameter.Parameter('heading_deg', value=float(request.heading_deg)),
+                rclpy.parameter.Parameter('speed', value=float(request.speed)),
+                rclpy.parameter.Parameter('half_distance', value=float(request.half_distance)),
+                rclpy.parameter.Parameter('shape', value=model.backend),
+            ])
+            if not result.successful:
+                raise ValueError(result.reason)
+            self._selected_model_id = model.model_id
+            response.success, response.message = True, 'New-spawn configuration applied'
+            response.model_id = model.model_id
+        except (ValueError, TypeError) as error:
+            response.success, response.message = False, str(error)
+        return response
+
+    def on_spawn(self, request, response):
+        try:
+            model_id = request.model_id.strip() or self._selected_model_id
+            self._validate_motion(0., request.speed, request.half_distance)
+            p, q = request.pose.position, request.pose.orientation
+            if not all(math.isfinite(v) for v in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)):
+                raise ValueError('Non-finite spawn pose')
+            norm = math.hypot(q.x, q.y, q.z, q.w)
+            if not math.isfinite(norm) or norm < 1e-12:
+                raise ValueError('Need a finite nonzero pose quaternion')
+            yaw = yaw_from_quaternion(q.x/norm, q.y/norm, q.z/norm, q.w/norm)
+            if request.name.strip():
+                name = request.name.strip()
+            else:
+                self._ship_counter += 1
+                name = f'dyn_target_{self._ship_counter}'
+            if not self._spawn_ship_at(name, p.x, p.y, yaw, request.half_distance,
+                                       model_id, request.speed, virtual=request.virtual_ship,
+                                       mesh_profile=request.mesh_profile.strip() or None):
+                raise ValueError('Spawn refused or unconfirmed; see manager log')
+            response.success, response.model_name, response.message = True, name, 'Ship created'
+        except (ValueError, RuntimeError) as error:
+            response.success, response.message = False, str(error)
+        return response
+
+    def _on_map(self, message):
+        if message.header.frame_id == 'map':
+            self._spawn_map = message
+
+    def _on_buoys(self, message):
+        if message.header.frame_id == 'map':
+            self._buoy_snapshot = message
+
+    def _validate_fleet_placement(self, model, x, y, yaw):
+        if model.backend != 'fleet_sdf':
+            return
+        if self.get_parameter('fleet_spawn_check_map').value:
+            message = self._spawn_map
+            if message is None:
+                raise ValueError('Map unavailable: cannot verify the full vessel footprint')
+            check_water_footprint(message.info, message.data, x, y, yaw, model.length, model.beam)
+        candidate = (x, y, yaw, model.length, model.beam)
+        now = self.get_clock().now().nanoseconds
+        with self._ships_lock:
+            others = [ship for ship in self.ships.values() if not ship.is_virtual]
+            if self._pending_spawns or self._clock_reset.is_set():
+                raise ValueError('Await confirmed scene membership and fresh simulator feedback before spawning')
+            samples, _ = self.gz_pose_cache.snapshot()
+        for other in others:
+            spec = other.model_spec or LEGACY_MODELS[0]
+            sample = samples.get(other.model_name)
+            if (sample is None or not all(map(math.isfinite, sample[:3])) or
+                    not is_feedback_fresh_ns(sample[3], now, self.pose_feedback_timeout)):
+                raise ValueError(f'Need fresh placement feedback for {other.model_name}')
+            if rectangles_overlap(candidate, (*sample[:3], spec.length, spec.beam), margin=2.):
+                raise ValueError(f'Vessel footprint overlaps dynamic target {other.model_name}')
+        ownship = self.get_parameter('ownship_model').value
+        if ownship:
+            sample = samples.get(ownship)
+            if (sample is None or not all(map(math.isfinite, sample[:3])) or
+                    not is_feedback_fresh_ns(sample[3], now, self.pose_feedback_timeout)):
+                raise ValueError('Ownship feedback unavailable: cannot check placement clearance')
+            if rectangles_overlap(candidate, (*sample[:3], 10., 5.), margin=2.):
+                raise ValueError('Vessel footprint overlaps ownship')
+        buoys = self._buoy_snapshot
+        if buoys is None:
+            if self.count_publishers('/dynamic_buoy/buoys'):
+                raise ValueError('Await the active buoy manager snapshot before checking placement')
+        else:
+            stamp = buoys.header.stamp
+            if not is_feedback_fresh_ns(stamp.sec*1_000_000_000+stamp.nanosec, now,
+                                        self.pose_feedback_timeout):
+                raise ValueError('Buoy placement snapshot is stale; cannot verify clearance')
+            for buoy in buoys.buoys:
+                bx, by, radius = buoy.pose.position.x, buoy.pose.position.y, buoy.radius_m
+                if not all(map(math.isfinite, (bx, by, radius))) or radius <= 0:
+                    raise ValueError('Invalid buoy placement envelope')
+                # Circumscribed square is conservative even at rotated hull edges.
+                if rectangles_overlap(candidate, (bx, by, 0., radius*2, radius*2), margin=2.):
+                    raise ValueError(f'Vessel footprint overlaps dynamic buoy {buoy.name}')
+
+    def on_spawn_point(self, msg, virtual=False):
+        """Validate dedicated single-click requests before using default config."""
+        if msg.header.frame_id != 'map' or not all(map(
+                math.isfinite, (msg.point.x, msg.point.y, msg.point.z))):
+            self.get_logger().warn('Rejected TS point: require finite coordinates in map')
+            return
+        heading_deg, speed, model_id, half_dist = self._read_config()
         heading = math.pi / 2.0 - math.radians(heading_deg)
 
         self._ship_counter += 1
         name = f'dyn_target_{self._ship_counter}'
 
         self._spawn_ship_at(name, msg.point.x, msg.point.y, heading,
-                            half_dist, shape, speed)
+                            half_dist, model_id, speed, virtual=virtual)
 
-    def on_spawn_pose(self, msg):
+    def on_spawn_pose(self, msg, virtual=False):
         """Create a target at the RViz drag pose through the existing lifecycle.
 
         :param msg: PoseWithCovarianceStamped in map. XY and quaternion yaw are
@@ -635,13 +845,29 @@ class DynamicShipManager(Node):
             self.get_logger().warn('Rejected TS pose: quaternion must be finite and nonzero')
             return
         heading = yaw_from_quaternion(q.x / norm, q.y / norm, q.z / norm, q.w / norm)
-        _, speed, shape, half_dist = self._read_config()
+        _, speed, model_id, half_dist = self._read_config()
         self._ship_counter += 1
         name = f'dyn_target_{self._ship_counter}'
         self._spawn_ship_at(name, pose.position.x, pose.position.y, heading,
-                            half_dist, shape, speed)
+                            half_dist, model_id, speed, virtual=virtual)
 
-    def _spawn_ship_at(self, name, x, y, yaw, half_dist, shape, speed):
+    def _spawn_ship_at(self, name, x, y, yaw, half_dist, model_id, speed,
+                       *, virtual=False, mesh_profile=None):
+        virtual = virtual or self.backend == 'virtual'
+        try:
+            if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,95}', name):
+                raise ValueError('Invalid instance name')
+            self._validate_motion(yaw, speed, half_dist)
+            if not all(math.isfinite(v) for v in (x, y)):
+                raise ValueError('Non-finite spawn coordinates')
+            model = self._get_model(model_id)
+            if not virtual:
+                if mesh_profile and model.backend != 'mesh_profile':
+                    raise ValueError('mesh_profile override requires a mesh-profile model')
+                self._validate_fleet_placement(model, x, y, yaw)
+        except (ValueError, TypeError) as error:
+            self.get_logger().error(f'Spawn rejected: {error}')
+            return False
         with self._ships_lock:
             if name in self.ships or any(
                     ship.model_name == name for ship in self._retired_ships):
@@ -655,16 +881,24 @@ class DynamicShipManager(Node):
         pose.orientation.w = math.cos(yaw / 2.0)
         pose.orientation.z = math.sin(yaw / 2.0)
 
-        color = (1.0, 0.2, 0.2)
-
         ship = DynamicShip(
             model_name=name, target_id=target_id, pose=pose,
-            half_distance=half_dist, shape=shape, speed=speed,
-            color=color,
-            mesh_profile=self.default_mesh_profile,
+            half_distance=half_dist, shape=model.backend, speed=speed,
+            color=(1.0, 0.2, 0.2),
+            mesh_profile=mesh_profile or self.default_mesh_profile,
             node=self, config_base_dir=self.config_base_dir,
-            world_name=self.world_name,
+            world_name=self.world_name, model_spec=model, is_virtual=virtual,
         )
+
+        if virtual:
+            with self._ships_lock:
+                self._pending_spawns.pop(name, None)
+                self.ships[name] = ship
+                self._membership_changed(virtual=True)
+            self.get_logger().info(
+                f'clicked at ({x:.2f},{y:.2f}) heading={math.degrees(yaw):.0f}deg '
+                f'-> spawned virtual {name} speed={speed}m/s')
+            return True
 
         try:
             sdf_str = self._generate_sdf(ship)
@@ -684,47 +918,17 @@ class DynamicShipManager(Node):
             f'-> spawned {name} speed={speed}m/s')
         return True
 
-    def on_spawn(self, request, response):
-        try:
-            if not request.name.strip():
-                self._ship_counter += 1
-                name = f'dyn_target_{self._ship_counter}'
-            else:
-                name = request.name.strip()
-
-            yaw = math.atan2(
-                2.0 * (request.pose.orientation.w * request.pose.orientation.z
-                       + request.pose.orientation.x * request.pose.orientation.y),
-                1.0 - 2.0 * (request.pose.orientation.y * request.pose.orientation.y
-                             + request.pose.orientation.z * request.pose.orientation.z))
-
-            half_dist = request.half_distance if request.half_distance > 0 else 100.0
-            speed = request.speed if request.speed > 0.0 else 3.0
-            shape = request.shape.strip() or 'mesh_profile'
-
-            if not self._spawn_ship_at(name, request.pose.position.x,
-                                       request.pose.position.y, yaw,
-                                       half_dist, shape, speed):
-                raise RuntimeError('Spawn failed or name still owned; see manager log')
-            response.success = True
-            response.model_name = name
-            response.message = f"Ship '{name}' spawned successfully"
-        except Exception as e:
-            response.success = False
-            response.message = f"Spawn failed: {e}"
-            self.get_logger().error(f"Spawn failed: {e}")
-        return response
-
     def on_delete(self, request, response):
         name = request.model_name.strip()
         with self._ships_lock:
-            registered = name in self.ships
-        if not registered:
+            ship = self.ships.get(name)
+        if ship is None:
             response.success = False
             response.message = f"Ship '{name}' not found"
             return response
         try:
-            self._remove_gazebo(name)
+            if not ship.is_virtual:
+                self._remove_gazebo(name)
             self._forget_ship(name)
             response.success = True
             response.message = f"Ship '{name}' deleted"
@@ -736,27 +940,31 @@ class DynamicShipManager(Node):
 
     def on_clear(self, request, response):
         with self._ships_lock:
-            names = list(self.ships)
+            ships = list(self.ships.items())
         removed = 0
-        for name in names:
+        for name, ship in ships:
             try:
-                self._remove_gazebo(name)
+                if not ship.is_virtual:
+                    self._remove_gazebo(name)
                 self._forget_ship(name)
                 removed += 1
             except Exception as e:
                 self.get_logger().warn(f"Failed to remove '{name}' during clear: {e}")
-        self.get_logger().info(f"Cleared {removed} of {len(names)} dynamic ships")
-        response.success = removed == len(names)
-        response.message = f"Cleared {removed} of {len(names)} ships"
+        self.get_logger().info(f"Cleared {removed} of {len(ships)} dynamic ships")
+        response.success = removed == len(ships)
+        response.message = f"Cleared {removed} of {len(ships)} ships"
         return response
 
     def _generate_sdf(self, ship):
+        if ship.model_spec is not None and ship.model_spec.backend == 'fleet_sdf':
+            return self.catalog.sdf(ship.model_spec.model_id, ship.model_name)
         if ship.shape == 'mesh_profile':
             return self._generate_mesh_profile_sdf(ship)
         elif ship.shape == 'box':
             return self._generate_box_sdf(ship)
-        else:
+        elif ship.shape == 'cylinder':
             return self._generate_cylinder_sdf(ship)
+        raise ValueError(f'Unknown target geometry: {ship.shape}')
 
     @staticmethod
     def _environment_plugins(ship):
@@ -995,7 +1203,9 @@ class DynamicShipManager(Node):
         :raises RuntimeError: Preflight or creation cannot be confirmed.
         """
         z = 0.5
-        if ship.shape == 'mesh_profile':
+        if ship.model_spec is not None and ship.model_spec.backend == 'fleet_sdf':
+            z = ship.model_spec.spawn_z
+        elif ship.shape == 'mesh_profile':
             profile_path = _resolve_profile_path(ship.mesh_profile, self.config_base_dir)
             if profile_path and os.path.isfile(profile_path):
                 with open(profile_path, 'r') as f:
@@ -1064,6 +1274,8 @@ class DynamicShipManager(Node):
         :param timeout_ms: Total scene query budget in milliseconds.
         :return: Model names, or None when inventory cannot be read.
         """
+        if self.gz_pose_cache is None:
+            return None
         try:
             return self.gz_pose_cache.model_names(self.world_name, timeout_ms=timeout_ms)
         except Exception as error:
@@ -1122,16 +1334,21 @@ class DynamicShipManager(Node):
             self._retired_ships.add(ship)
             self._pending_spawns.pop(name, None)
             self._missing_model_counts.pop(name, None)
-            self._membership_changed(removed_name=name)
+            if ship.is_virtual:
+                self._membership_changed(virtual=True)
+            else:
+                self._membership_changed(removed_name=name)
         self._cleanup_ship(ship)
 
-    def _membership_changed(self, removed_name=None):
+    def _membership_changed(self, removed_name=None, *, virtual=False):
         """Invalidate publication after a change; caller holds the registry lock.
 
         :param removed_name: Confirmed deletion requiring a root-absence witness.
+        :param virtual: A registry-only change that does not alter the Gazebo scene.
         """
         self._registry_revision += 1
-        self.gz_pose_cache.invalidate_frame(removed_name=removed_name)
+        if not virtual and self.gz_pose_cache is not None:
+            self.gz_pose_cache.invalidate_frame(removed_name=removed_name)
 
     def reconcile_gazebo_models(self):
         """Retry cleanup even with zero active ships and reconcile scene deletions.
@@ -1144,8 +1361,10 @@ class DynamicShipManager(Node):
             retired = list(self._retired_ships)
         for ship in retired:
             self._cleanup_ship(ship)
+        if self.backend != 'gazebo' or self.gz_pose_cache is None:
+            return
         with self._ships_lock:
-            names = list(self.ships)
+            names = [name for name, ship in self.ships.items() if not ship.is_virtual]
             pending = dict(self._pending_spawns)
         if not names:
             return
@@ -1193,6 +1412,8 @@ class DynamicShipManager(Node):
             self._cleanup_ship(ship)
 
     def _remove_gazebo(self, model_name):
+        if self.backend != 'gazebo':
+            raise RuntimeError('Gazebo removal requested in virtual backend')
         with self._ships_lock:
             unresolved_create = self._pending_spawns.get(model_name) is False
         if unresolved_create:
@@ -1220,13 +1441,119 @@ class DynamicShipManager(Node):
             return
         raise RuntimeError(f"Gazebo did not confirm removal of '{model_name}': {detail}")
 
+    def _make_tracked_ship(self, ship):
+        """Build one tracked-ship entry from the ship's current kinematic state.
+
+        :param ship: Registered target ship.
+        :return: Populated tracked-ship message.
+        """
+        ts = TrackedShip()
+        ts.target_id.uuid = list(bytes.fromhex(ship.target_id.replace('-', '')))
+        ts.pose = ship.get_current_pose()
+        ts.twist = ship.get_current_twist()
+        ts.radius = ship.model_spec.radius if ship.model_spec is not None else 5.0
+        return ts
+
+    def _append_observation(self, msg, snapshot, ship):
+        target = self._make_tracked_ship(ship)
+        spec = ship.model_spec or LEGACY_MODELS[0]
+        msg.ships.append(target)
+        snapshot.ships.append(DynamicShipObservation(
+            target_id=target.target_id, model_name=ship.model_name, model_id=spec.model_id,
+            pose=target.pose, twist=target.twist, size_l=spec.length, size_w=spec.beam,
+            size_h=spec.height, radius=target.radius, ais_mmsi=target.ais_mmsi))
+
+    @staticmethod
+    def _marker_id(ship):
+        return int(ship.target_id.replace('-', '')[:8], 16) % 2_000_000_000
+
+    def _build_markers(self, virtual_ships, stamp_ns):
+        """Build markers for virtual ships and delete stale ones.
+
+        :param virtual_ships: Virtual ships present in the current snapshot.
+        :param stamp_ns: Snapshot stamp in nanoseconds.
+        :return: Marker array; caller checks whether publication is enabled.
+        """
+        stamp_sec, stamp_nsec = divmod(stamp_ns, 1_000_000_000)
+        array = MarkerArray()
+        active_ids = set()
+        for ship in virtual_ships:
+            marker_id = self._marker_id(ship)
+            active_ids.add(marker_id)
+            arrow = Marker()
+            arrow.header.frame_id = 'map'
+            arrow.header.stamp.sec = stamp_sec
+            arrow.header.stamp.nanosec = stamp_nsec
+            arrow.ns = 'virtual_dynamic_ship'
+            arrow.id = marker_id
+            arrow.type = Marker.ARROW
+            arrow.action = Marker.ADD
+            arrow.pose = ship.get_current_pose()
+            arrow.scale.x = 12.0
+            arrow.scale.y = 2.0
+            arrow.scale.z = 2.0
+            arrow.color.r = 1.0
+            arrow.color.g = 0.2
+            arrow.color.b = 0.2
+            arrow.color.a = 0.9
+            array.markers.append(arrow)
+
+            label = Marker()
+            label.header = arrow.header
+            label.ns = 'virtual_dynamic_ship_label'
+            label.id = marker_id
+            label.type = Marker.TEXT_VIEW_FACING
+            label.action = Marker.ADD
+            label.pose = ship.get_current_pose()
+            label.pose.position.z = 3.0
+            label.scale.z = 2.5
+            label.color.r = 1.0
+            label.color.g = 1.0
+            label.color.b = 1.0
+            label.color.a = 1.0
+            label.text = ship.model_name
+            array.markers.append(label)
+        for stale_id in self._published_marker_ids - active_ids:
+            for namespace in ('virtual_dynamic_ship', 'virtual_dynamic_ship_label'):
+                stale = Marker()
+                stale.ns = namespace
+                stale.id = stale_id
+                stale.action = Marker.DELETE
+                array.markers.append(stale)
+        self._published_marker_ids = active_ids
+        return array
+
+    def _publish_allowed(self, revision, frame_identity_ok, awaiting_absence,
+                         stamp_ns, final_now_ns):
+        """Validate the snapshot immediately before publication.
+
+        :param revision: Registry revision sampled with the snapshot.
+        :param frame_identity_ok: Whether the selected Gazebo frame is still current.
+        :param awaiting_absence: Deletion witnesses that must be discharged.
+        :param stamp_ns: Candidate snapshot stamp in nanoseconds.
+        :param final_now_ns: Clock value read at the commit point.
+        :return: True when the snapshot may be published.
+        """
+        if revision != self._registry_revision or self._pending_spawns:
+            return False
+        if not frame_identity_ok or awaiting_absence:
+            return False
+        if not is_feedback_fresh_ns(
+                stamp_ns, final_now_ns, self.pose_feedback_timeout):
+            return False
+        if (self._last_published_stamp_ns is not None and
+                stamp_ns <= self._last_published_stamp_ns):
+            return False
+        return not self._clock_reset.is_set()
+
     def control_loop(self):
         if self._clock_reset.is_set():
             # The clock callback only sets an Event: no cache/registry locks in
             # that callback, and only this control thread mutates tracker history.
             self._clock_reset.clear()
             with self._ships_lock:
-                self.gz_pose_cache.reset()
+                if self.gz_pose_cache is not None:
+                    self.gz_pose_cache.reset()
                 for ship in self.ships.values():
                     ship.reset_feedback()
                 self._last_published_stamp_ns = None
@@ -1237,13 +1564,24 @@ class DynamicShipManager(Node):
             pending = bool(self._pending_spawns)
             ships = [ship for name, ship in self.ships.items()
                      if name not in self._pending_spawns]
-            gz_samples, frame = self.gz_pose_cache.snapshot()
+            gz_ships = [ship for ship in ships if not ship.is_virtual]
+            virtual_ships = [ship for ship in ships if ship.is_virtual]
+            if self.gz_pose_cache is not None:
+                gz_samples, frame = self.gz_pose_cache.snapshot()
+            else:
+                gz_samples, frame = {}, None
         now = self.get_clock().now()
-        complete = (not pending and frame is not None and
-                    is_feedback_fresh_ns(frame[0], now.nanoseconds, self.pose_feedback_timeout))
         msg = TrackedShipList()
         msg.header.frame_id = 'map'
-        for ship in ships:
+        snapshot = DynamicShipSnapshot()
+
+        has_gz = bool(gz_ships)
+        complete = not pending
+        if has_gz:
+            complete = complete and frame is not None and is_feedback_fresh_ns(
+                frame[0], now.nanoseconds, self.pose_feedback_timeout)
+
+        for ship in gz_ships:
             sample = gz_samples.get(ship.model_name)
             fresh = ship.sync_from_feedback_ns(
                 sample, now.nanoseconds, self.pose_feedback_timeout)
@@ -1255,18 +1593,18 @@ class DynamicShipManager(Node):
                 names.append(ship.model_name)
 
             if (not complete or not fresh or not ship.pose_tracker.ready or
-                    frame[1].get(ship.model_name) is None or
+                    frame is None or frame[1].get(ship.model_name) is None or
                     ship.pose_tracker.stamp_ns != frame[0] or
                     not all(map(math.isfinite, ship.pose_tracker.velocity))):
                 complete = False
                 continue
 
-            ts = TrackedShip()
-            ts.target_id.uuid = list(bytes.fromhex(ship.target_id.replace('-', '')))
-            ts.pose = ship.get_current_pose()
-            ts.twist = ship.get_current_twist()
-            ts.radius = 5.0
-            msg.ships.append(ts)
+            self._append_observation(msg, snapshot, ship)
+
+        for ship in virtual_ships:
+            ship.compute_cmd_vel(self.dt, predict=True)
+            names.append(ship.model_name)
+            self._append_observation(msg, snapshot, ship)
 
         if stale_ships:
             self.get_logger().warn(
@@ -1274,28 +1612,45 @@ class DynamicShipManager(Node):
                 % ', '.join(stale_ships),
                 throttle_duration_sec=5.0)
 
-        if complete:
-            msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(frame[0], 1_000_000_000)
+        uses_gazebo_frame = has_gz or (self.backend == 'gazebo' and not virtual_ships)
+        stamp_ns = None
+        if not uses_gazebo_frame:
+            stamp_ns = now.nanoseconds
+        elif (complete and frame is not None and
+              is_feedback_fresh_ns(frame[0], now.nanoseconds,
+                                   self.pose_feedback_timeout)):
+            stamp_ns = frame[0]
+
+        if stamp_ns is not None:
+            msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(
+                stamp_ns, 1_000_000_000)
+            snapshot.header = msg.header
             cache = self.gz_pose_cache
             # Lock order is registry -> cache. Only the final validation/publish
             # runs here, never scene queries or process waits. Frame identity is
             # its generation token: accepted/replaced/reset frames cannot pass as
             # the candidate selected earlier, even with an identical timestamp.
-            with self._ships_lock, cache._lock:
+            with self._ships_lock, (cache._lock if cache is not None else nullcontext()):
                 final_now_ns = self.get_clock().now().nanoseconds
-                cache._promote_pending(final_now_ns)
-                if (revision == self._registry_revision and not self._pending_spawns and
-                        cache._frame is frame and not cache._awaiting_absence and
-                        is_feedback_fresh_ns(frame[0], final_now_ns, self.pose_feedback_timeout) and
-                        (self._last_published_stamp_ns is None or
-                         frame[0] > self._last_published_stamp_ns) and
-                        not self._clock_reset.is_set()):
+                if cache is not None:
+                    cache._promote_pending(final_now_ns)
+                    frame_identity_ok = not uses_gazebo_frame or cache._frame is frame
+                    publish_ok = self._publish_allowed(
+                        revision, frame_identity_ok,
+                        cache._awaiting_absence, stamp_ns, final_now_ns)
+                else:
+                    publish_ok = self._publish_allowed(
+                        revision, True, set(), stamp_ns, final_now_ns)
+                if publish_ok:
                     # This post-clock-read Event check is the commit point. The
                     # ROS jump callback only sets the Event, never takes either
                     # lock (Clock.now may hold the ROS clock mutex during it).
                     self.tracked_pub.publish(msg)
-                    self._last_published_stamp_ns = frame[0]
+                    self.snapshot_pub.publish(snapshot)
+                    self._last_published_stamp_ns = stamp_ns
         self.names_pub.publish(String(data=json.dumps(names)))
+        if self.marker_pub is not None:
+            self.marker_pub.publish(self._build_markers(virtual_ships, now.nanoseconds))
 
 
 def main(args=None):
@@ -1310,10 +1665,11 @@ def main(args=None):
     finally:
         executor.shutdown()
         node.cleanup_ships()
-        try:
-            node.gz_pose_cache.close()
-        except Exception as error:
-            node.get_logger().warn(f'Cannot close Gazebo pose subscription: {error}')
+        if node.gz_pose_cache is not None:
+            try:
+                node.gz_pose_cache.close()
+            except Exception as error:
+                node.get_logger().warn(f'Cannot close Gazebo pose subscription: {error}')
         for p in getattr(node, '_retained_spawn_sdf_paths', []):
             if p and os.path.isfile(p):
                 try:
