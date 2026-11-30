@@ -406,7 +406,7 @@ def generate_sensors_overlay(
             image_topic_ns = image_topic.lstrip('/')
             imu_topic_ns = imu_topic.lstrip('/')
             sensors_content += f'''
-    <xacro:gimbal_macro name="$(arg namespace)/{sensor_name}" parent_link="$(arg namespace)/{parent_link}" xyz="{xyz}" rpy="{rpy}" command_prefix="command/{sensor_name}" image_topic="/$(arg namespace)/{image_topic_ns}" imu_topic="/$(arg namespace)/{imu_topic_ns}"/>
+    <xacro:gimbal_macro name="$(arg namespace)/{sensor_name}" parent_link="$(arg namespace)/{parent_link}" xyz="{xyz}" rpy="{rpy}" command_prefix="command/{sensor_name}" image_topic="/$(arg namespace)/{image_topic_ns}" imu_topic="/$(arg namespace)/{imu_topic_ns}" stand_height="{float(sensor.get('stand_height', 0.0))}" stand_mass="{float(sensor.get('stand_mass', 0.0))}" low_poly="{str(bool(sensor.get('low_poly', False))).lower()}" joint_gain_scale="{float(sensor.get('joint_gain_scale', 1.0))}" stand_setback="{float(sensor.get('stand_setback', 0.0))}"/>
     '''
         elif sensor_type == 'imu':
             topic = sensor.get('override_topic') or '/sensors/imu/data'
@@ -478,8 +478,9 @@ def generate_vessel_devices_config(robot_config, session_dir, urdf_filename):
         raise ValueError('vessel_devices.enabled must be a YAML boolean')
     if not enabled:
         return None
-    if robot_config.get('xacro_template') != 'wamv_no_battery.urdf.xacro':
-        raise ValueError('vessel_devices currently requires wamv_no_battery.urdf.xacro')
+    if robot_config.get('xacro_template') not in (
+            'wamv_no_battery.urdf.xacro', 'm10_no_battery.urdf.xacro'):
+        raise ValueError('vessel_devices requires wamv_no_battery.urdf.xacro or m10_no_battery.urdf.xacro')
     share = get_package_share_directory('usv_vessel_devices')
     with open(os.path.join(share, 'config', 'devices.yaml'), encoding='utf-8') as stream:
         defaults = yaml.safe_load(stream)
@@ -499,7 +500,7 @@ def generate_vessel_devices_config(robot_config, session_dir, urdf_filename):
                 raise ValueError('extra_light_colors values must be red or green')
             continue
         if key in ('lamp_use_cad', 'mast_use_cad', 'lights_on_mast', 'extra_lights_enabled',
-                   'roof_lights_enabled', 'thruster_tilt_enabled'):
+                   'roof_lights_enabled', 'thruster_tilt_enabled', 'mast_gravity_compensation'):
             if not isinstance(value, bool):
                 raise ValueError(f'vessel_devices.{key} must be a YAML boolean')
             continue
@@ -510,7 +511,7 @@ def generate_vessel_devices_config(robot_config, session_dir, urdf_filename):
             if isinstance(number, bool) or not isinstance(number, (float, int)) or not math.isfinite(number):
                 raise ValueError(f'vessel_devices.{key} must contain finite numbers')
     for key in ('lamp_radius', 'lamp_scale', 'mast_lamp_scale', 'mast_length', 'mast_radius', 'mast_mass', 'mast_base_mass',
-                 'mast_max_angle', 'mast_speed', 'mast_tolerance',
+                 'mast_max_angle', 'mast_speed', 'mast_tolerance', 'mast_effort',
                  'thruster_tilt_max_angle', 'thruster_tilt_speed',
                  'thruster_tilt_tolerance', 'thruster_tilt_effort'):
         if settings[key] <= 0:
@@ -784,8 +785,17 @@ def generate_bridge_config(config_data):
             "direction": "GZ_TO_ROS"
         })
 
-    # A moving mast still needs TF/joint feedback when general telemetry is disabled.
-    if (config_data.get('robot', {}).get('vessel_devices', {}).get('enabled', False)
+    # Articulated payloads need joint feedback even with external localization.
+    configured_sensors = config_data.get('sensors', [])
+    if isinstance(configured_sensors, dict):
+        configured_sensors = [sensor for group in configured_sensors.values()
+                              for sensor in (group if isinstance(group, list) else [group])
+                              if isinstance(sensor, dict)]
+    has_gimbal = any(sensor.get('enabled', True)
+                     and str(sensor.get('type', '')).lower() == 'gimbal'
+                     for sensor in configured_sensors)
+    if ((config_data.get('robot', {}).get('vessel_devices', {}).get('enabled', False)
+         or has_gimbal)
             and not config_data.get('visualization', {}).get('enable_telemetry', True)):
         bridges.append({
             "ros_topic_name": f"/model/{sanitized_bridge_ns}/joint_state",

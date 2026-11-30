@@ -47,3 +47,7 @@ mast_base_mass: 0.2
 mast_max_angle: 1.5707963267948966
 mast_speed: 0.3
 mast_tolerance: 0.005
+
+# M5 defaults remain 100 Nm with the legacy velocity servo. M10 opts in separately.
+mast_effort: 100.0
+mast_gravity_compensation: false

@@ -402,6 +402,8 @@ def launch_setup(context, *args, **kwargs):
                 'robot_name': ship['name'],
                 'urdf_path': ship['urdf_path'],
                 'bridge_config_path': ship['bridge_yaml_path'],
+                'hull_draft_params': yaml.safe_dump(
+                    block.get('draft_params', {}), default_flow_style=True),
                 'obstacle_layout_path': obstacle_layout_path,
                 'radar_sensor_name': radar_sensor_name,
                 'radar_ros_topic': radar_output_topic,

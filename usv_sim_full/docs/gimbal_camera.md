@@ -2,6 +2,17 @@
 
 默认云台名称为 `payload_gimbal`，挂载于 `usv_1/base_link` 的 `(0.45, 0.0, 2.2)` 米位置。三轴顺序为 yaw、roll、pitch；高层 ROS 消息中的数组顺序固定为 `[roll, pitch, yaw]`。
 
+
+## M10 安装与启动
+
+`usv_bringup/config/system/system_sim_m10.yaml` 已默认启用同一个 `payload_gimbal`，同时保留原三路固定相机、前向毫米波雷达和语音设备控制。云台安装在驾驶舱顶 `(1.2, -0.6, 2.9)` m，支架落在顶板；位于原前视相机后方，不遮挡其画面。云台图像不自动送入三视觉检测融合链。
+
+M10 专用配置在 `usv_bringup/config/simulation/ccs_config_m10.yaml` 的 `payload_gimbal` 条目：`stand_height`/`stand_mass` 表示安装支架，`stand_setback: 0.22` 将支柱后置并以悬臂连接云台，给三轴旋转留出空间，`low_poly: true` 使用重新对齐关节坐标系的低面数网格，`joint_gain_scale: 5.0` 减小负载下的俯仰静差。M5 默认网格、挂载位置和关节增益保持远端实现原值。
+
+M10 云台网格为 10,232 三角面，原资源为 52,989 面。Blender 源文件含独立云台预览；实际模型由 sensor macro 生成，未烘焙到船体 DAE。
+
+M10 和 M5 使用下文相同的控制、状态、图像与 IMU 话题。`system_sim_m10.yaml` 另外默认启动语音节点（调试台 8766，真实串口关闭）；`system_sim.yaml` 不默认启动语音节点。云台目前通过 ROS 云台接口控制。
+
 ## 快速测试
 
 ```bash
@@ -180,6 +191,8 @@ ros2 topic pub -r 10 /usv_1/gimbal/payload_gimbal/control \
 | PX4 mesh 未显示 | 确认重新构建，且 `GZ_SIM_RESOURCE_PATH` 由 `infra_sim.launch.py` 包含 `description/models`。 |
 
 ## 当前限制
+
+- `angle_rt` 来自真实关节位置反馈；`angle_rt_rate`/`angle_rate_set` 沿用远端控制器当前的命令速度填充，不能作为实测角速度使用。
 
 - 云台按船体相对关节运动，不包含世界系锁定或船体横摇、纵摇补偿。
 - 仅支持 RGB 相机和 IMU；未实现深度相机、红外图像或变焦。

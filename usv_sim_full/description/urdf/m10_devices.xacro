@@ -1,0 +1,94 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://ros.org/wiki/xacro">
+  <!-- M10 keeps the M5 device protocol, but uses its own Rhino mast/outboards. -->
+  <xacro:include filename="$(find usv_vessel_devices)/description/vessel_devices.xacro"/>
+  <xacro:include filename="$(find usv_vessel_devices)/description/thruster_tilt.xacro"/>
+  <xacro:property name="m10_meshes" value="package://usv_sim_full/description/models/M10-Base/mesh/"/>
+  <xacro:property name="m10_assembly" value="${xacro.load_yaml('$(find usv_sim_full)/description/models/M10-Base/M10_assembly.json')}"/>
+
+  <xacro:macro name="m10_engine" params="side cfg tilt_enabled">
+    <xacro:property name="native_pivot" value="${m10_assembly['frames'][side+'_engine_link']}"/>
+    <xacro:property name="pivot" value="${[float('$(arg thruster_pos_x)'), float('$(arg thruster_pos_y_left)') if side == 'left' else float('$(arg thruster_pos_y_right)'), float('$(arg thruster_pos_z)')]}"/>
+    <xacro:property name="prop" value="${m10_assembly['frames'][side+'_propeller_link']}"/>
+    <xacro:if value="${tilt_enabled}">
+      <xacro:thruster_tilt_mount ns="${namespace}" side="${side}"
+        position="${pivot[0]} ${pivot[1]} ${pivot[2]}" orientation="0 0 0"
+        max_angle="${cfg['thruster_tilt_max_angle']}" speed="${cfg['thruster_tilt_speed']}"
+        effort="${cfg['thruster_tilt_effort']}"/>
+    </xacro:if>
+    <link name="${namespace}/${side}_engine_link">
+      <visual name="CAD_outboard"><geometry><mesh filename="${m10_meshes}M10_${side}_engine.dae"/></geometry></visual>
+      <collision name="cowling"><origin xyz="-0.18 0 -0.09"/><geometry><box size="0.50 0.37 0.65"/></geometry></collision>
+      <collision name="shaft"><origin xyz="-0.38 0 -0.74"/><geometry><cylinder radius="0.065" length="0.70"/></geometry></collision>
+      <collision name="gearcase"><origin xyz="-0.46 0 -0.88"/><geometry><box size="0.30 0.15 0.20"/></geometry></collision>
+      <!-- Lightweight articulation proxy; aggregate vessel loading includes engines. -->
+      <inertial><mass value="15"/><inertia ixx="1.4" ixy="0" ixz="0" iyy="1.8" iyz="0" izz="0.5"/></inertial>
+    </link>
+    <joint name="${namespace}/${side}_chassis_engine_joint" type="revolute">
+      <parent link="${namespace+'/'+side+'_tilt_link' if tilt_enabled else namespace+'/base_link'}"/>
+      <child link="${namespace}/${side}_engine_link"/>
+      <origin xyz="${'0 0 0' if tilt_enabled else str(pivot[0])+' '+str(pivot[1])+' '+str(pivot[2])}"/>
+      <axis xyz="0 0 1"/><limit lower="${-pi}" upper="${pi}" effort="1000" velocity="1"/>
+    </joint>
+    <link name="${namespace}/${side}_propeller_link">
+      <visual name="CAD_propeller"><geometry><mesh filename="${m10_meshes}M10_${side}_propeller.dae"/></geometry></visual>
+      <collision name="propeller"><origin rpy="0 ${pi/2} 0"/><geometry><cylinder radius="0.13" length="0.16"/></geometry></collision>
+      <inertial><mass value="0.5"/><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.003" iyz="0" izz="0.003"/></inertial>
+    </link>
+    <joint name="${namespace}/${side}_engine_propeller_joint" type="continuous">
+      <parent link="${namespace}/${side}_engine_link"/><child link="${namespace}/${side}_propeller_link"/>
+      <origin xyz="${prop[0]-native_pivot[0]} ${prop[1]-native_pivot[1]} ${prop[2]-native_pivot[2]}"/>
+      <axis xyz="1 0 0"/><limit effort="100" velocity="1000"/><dynamics damping="0.05" friction="0.05"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="m10_lamp" params="ns lamp parent origin">
+    <xacro:property name="position" value="${m10_assembly['frames']['light_'+lamp+'_link']}"/>
+    <xacro:vessel_lamp ns="${ns}" name="${lamp}" parent="${parent}"
+      xyz="${position[0]-origin[0]} ${position[1]-origin[1]} ${position[2]-origin[2]}"
+      radius="0.04" mesh="${m10_meshes}M10_lens_${lamp}.dae"/>
+  </xacro:macro>
+
+  <xacro:macro name="m10_vessel_devices" params="ns cfg">
+    <xacro:property name="pivot" value="${cfg['mast_xyz']}"/>
+    <link name="${ns}/mast_link">
+      <inertial><origin xyz="0 0 0.5"/><mass value="${cfg['mast_mass']}"/>
+        <inertia ixx="0.8" ixy="0" ixz="0" iyy="0.8" iyz="0" izz="0.04"/></inertial>
+      <visual name="CAD_M10_mast"><geometry><mesh filename="${m10_meshes}M10_mast.dae"/></geometry></visual>
+      <collision name="mast"><origin xyz="0 0 0.55"/><geometry><box size="0.22 0.22 1.15"/></geometry></collision>
+    </link>
+    <joint name="${ns}/mast_joint" type="revolute">
+      <parent link="${ns}/base_link"/><child link="${ns}/mast_link"/>
+      <origin xyz="${pivot[0]} ${pivot[1]} ${pivot[2]}"/><axis xyz="0 -1 0"/>
+      <limit lower="0" upper="${cfg['mast_max_angle']}" effort="1000" velocity="${cfg['mast_speed']}"/>
+      <dynamics damping="0.5" friction="0"/>
+    </joint>
+    <xacro:m10_lamp ns="${ns}" lamp="left_front" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="right_front" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="mast" parent="${ns}/mast_link" origin="${pivot}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="left_rear" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="right_rear" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="roof_left_front" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="roof_left_rear" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="roof_right_front" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <xacro:m10_lamp ns="${ns}" lamp="roof_right_rear" parent="${ns}/base_link" origin="${[0,0,0]}"/>
+    <gazebo>
+      <plugin filename="libVesselDevices.so" name="usv_vessel_devices::VesselDevices">
+        <namespace>${ns}</namespace><mast_joint>${ns}/mast_joint</mast_joint>
+        <mast_max_angle>${cfg['mast_max_angle']}</mast_max_angle>
+        <mast_speed>${cfg['mast_speed']}</mast_speed><mast_tolerance>${cfg['mast_tolerance']}</mast_tolerance>
+        <mast_effort>${cfg.get('mast_effort',100.0)}</mast_effort>
+        <mast_gravity_compensation>${'true' if cfg.get('mast_gravity_compensation',False) else 'false'}</mast_gravity_compensation>
+        <lamp><name>left_front</name><link>${ns}/light_left_front_link</link><color>1 0 0 1</color></lamp>
+        <lamp><name>left_rear</name><link>${ns}/light_left_rear_link</link><color>1 0 0 1</color></lamp>
+        <lamp><name>right_front</name><link>${ns}/light_right_front_link</link><color>0 1 0 1</color></lamp>
+        <lamp><name>right_rear</name><link>${ns}/light_right_rear_link</link><color>0 1 0 1</color></lamp>
+        <lamp><name>mast</name><link>${ns}/light_mast_link</link><color>1 1 1 1</color></lamp>
+        <lamp><name>roof_left_front</name><link>${ns}/light_roof_left_front_link</link><color>1 0 0 1</color></lamp>
+        <lamp><name>roof_left_rear</name><link>${ns}/light_roof_left_rear_link</link><color>1 0 0 1</color></lamp>
+        <lamp><name>roof_right_front</name><link>${ns}/light_roof_right_front_link</link><color>0 1 0 1</color></lamp>
+        <lamp><name>roof_right_rear</name><link>${ns}/light_roof_right_rear_link</link><color>0 1 0 1</color></lamp>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+</robot>

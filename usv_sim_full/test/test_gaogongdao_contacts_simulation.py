@@ -78,20 +78,28 @@ def test_installed_riprap_pontoons_and_all_moored_boats_have_contact(tmp_path, m
         top = z+spec['size_m'][2]/2
         probe(name, (x, y, top+3))
         expected[name] = top+radius
+    for spec in report['mooring_layout']['gangways']:
+        low, high = np.array(spec['low_end_local_xy_m']), np.array(spec['high_end_local_xy_m'])
+        top = (spec['low_deck_z_m']+spec['high_deck_z_m'])/2
+        slope = (spec['high_deck_z_m']-spec['low_deck_z_m'])/np.linalg.norm(high-low)
+        name = 'drop_gangway_'+spec['group']
+        probe(name, (*((low+high)/2), top+3))
+        expected[name] = top+radius*math.sqrt(1+slope*slope)
     for i, part in enumerate(report['riprap']['outlines_local_xy']):
         point = shape(part['footprint']).representative_point()
         name = f'drop_riprap_{i}'
         top = part['top_m']
         probe(name, (*point.coords[0], top+3))
         expected[name] = top+radius
-    for i, xy in enumerate(((-36, -44), (-26, -48), (3, 21.5), (20, 108.5), (-35, 10))):
+    # Former boat positions and both empty middle berths must have no ghost contact.
+    for i, xy in enumerate(((-18, -39), (3, 31), (-21, 39), (0, 20), (-3, 22), (-35, 10))):
         name = f'free_gap_{i}'
         probe(name, (*xy, 5))
         free_names.append(name)
 
     # Cross the exposed side of a hull and a main pontoon while a steady force
     # keeps pressing. Test at the actual visual heights of the static model.
-    for name, target in (('side_boat', 'moored_boat_red_02'), ('side_pontoon', 'pontoon_main_02')):
+    for name, target in (('side_boat', 'moored_boat_red_00'), ('side_pontoon', 'pontoon_main_02')):
         spec = next(s for s in report['boxes'] if s['name'] == target)
         x, y, z, _, _, yaw = spec['pose_m_rad']
         normal = np.array([-math.sin(yaw), math.cos(yaw), 0.0])
@@ -99,7 +107,7 @@ def test_installed_riprap_pontoons_and_all_moored_boats_have_contact(tmp_path, m
         start = np.array([x, y, z])+normal*(half+2)
         probe(name, start, tuple(-normal), .75)
         lateral[name] = (np.array([x, y, z])+origin, normal, half+radius)
-        scanners[name] = (np.array([x, y, z])+origin+normal*(half+4), tuple(-normal))
+        scanners[name] = (np.array([x, y, z])+origin+normal*(half+2.5), tuple(-normal))
 
     # Side approach into the new riprap band, clear of the old quay base.
     outlines = [shape(p['footprint']) for p in report['riprap']['outlines_local_xy']]
@@ -181,7 +189,8 @@ def test_installed_riprap_pontoons_and_all_moored_boats_have_contact(tmp_path, m
             (tmp_path/'validation.json').write_text(json.dumps(result, indent=2)+'\n')
             text = log_path.read_text()
             assert 'Unable to find uri' not in text and 'CustomMeshShape' not in text
-            print('PASS: 14 boats, 12 pontoon pieces, 3 riprap shells, open gaps and side contact/lidar:', tmp_path)
+            print('PASS: 4 boats, 12 pontoon pieces, 3 gangways, 3 riprap shells, '
+                  'empty middle berths and side contact/lidar:', tmp_path)
         finally:
             for topic in topics:
                 node.unsubscribe(topic)

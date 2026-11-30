@@ -1,0 +1,1103 @@
+{
+  "source_file": "/home/cc-liu/model/M10总体加工文件（含内饰）.3dm",
+  "source_units": "mm",
+  "source_note": "small-scale display model scaled to the requested overall hull length",
+  "model_bbox_mm": {
+    "min": [
+      -21800.876953125,
+      -517.1177368164062,
+      4211.3466796875
+    ],
+    "max": [
+      -18347.0390625,
+      585.7132568359375,
+      5851.28662109375
+    ]
+  },
+  "model_length_mm": 3453.837890625,
+  "target_length_m": 10.32,
+  "scale_factor": 2.8953298668544107,
+  "output_beam_m": 2.86,
+  "output_height_m": 5.227413446221884,
+  "design_draft_m": 0.6,
+  "waterline_model_z_mm": 4435.846142578125,
+  "groups": [
+    {
+      "group": "deck",
+      "triangles": 2320,
+      "objects": 1
+    },
+    {
+      "group": "hardware",
+      "triangles": 10928,
+      "objects": 1
+    },
+    {
+      "group": "hull",
+      "triangles": 1102,
+      "objects": 1
+    },
+    {
+      "group": "superstructure",
+      "triangles": 616,
+      "objects": 1
+    },
+    {
+      "group": "Clean_wheelhouse",
+      "triangles": 20,
+      "objects": 1
+    },
+    {
+      "group": "Continuous_foredeck",
+      "triangles": 152,
+      "objects": 1
+    },
+    {
+      "group": "glass_side_-1",
+      "triangles": 4,
+      "objects": 1
+    },
+    {
+      "group": "Blue_side_marking",
+      "triangles": 4,
+      "objects": 1
+    },
+    {
+      "group": "glass_side_1",
+      "triangles": 4,
+      "objects": 1
+    },
+    {
+      "group": "Blue_side_marking.001",
+      "triangles": 4,
+      "objects": 1
+    },
+    {
+      "group": "glass_front",
+      "triangles": 4,
+      "objects": 1
+    },
+    {
+      "group": "glass_front.001",
+      "triangles": 4,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_363",
+      "triangles": 996,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_364",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_366",
+      "triangles": 88,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_368",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_377",
+      "triangles": 168,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_379",
+      "triangles": 816,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_386",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_387",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_388",
+      "triangles": 896,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_390",
+      "triangles": 504,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_393",
+      "triangles": 144,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_394",
+      "triangles": 996,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_395",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_397",
+      "triangles": 88,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_399",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_408",
+      "triangles": 168,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_410",
+      "triangles": 816,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_417",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_419",
+      "triangles": 1000,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_445",
+      "triangles": 24,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_446",
+      "triangles": 24,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_447",
+      "triangles": 24,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_448",
+      "triangles": 24,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_449",
+      "triangles": 24,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_450",
+      "triangles": 24,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_451",
+      "triangles": 24,
+      "objects": 1
+    },
+    {
+      "group": "CAD_mast_452",
+      "triangles": 56,
+      "objects": 1
+    },
+    {
+      "group": "Mast_roof_foot",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Upper_pole_hinge",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Radar_crossarm",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Radar_vertical_mount",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Radar_mount_plate",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "left_tilt_cheek",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "left_well_guard",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "left_tilt_cheek.001",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "left_well_guard.001",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "left_tilt_pin",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "right_tilt_cheek",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "right_well_guard",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "right_tilt_cheek.001",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "right_well_guard.001",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "right_tilt_pin",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Lifebuoy_backing_-1",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Lifebuoy_rail_-1",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Orange_lifebuoy",
+      "triangles": 384,
+      "objects": 1
+    },
+    {
+      "group": "Rescue_ring_clip",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Rescue_ring_clip.001",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Lifebuoy_backing_1",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Lifebuoy_rail_1",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Orange_lifebuoy.001",
+      "triangles": 384,
+      "objects": 1
+    },
+    {
+      "group": "Rescue_ring_clip.002",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Rescue_ring_clip.003",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.001",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.002",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.003",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.004",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.005",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.006",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.007",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.008",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.009",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.010",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.011",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.012",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.013",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.014",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.015",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.016",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.017",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.018",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.019",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.020",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.021",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.022",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.023",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.024",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.025",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.026",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.027",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.028",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.029",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.030",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.031",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.032",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.033",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.034",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.035",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.036",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.037",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.038",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.039",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.040",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.041",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.042",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Orange_fender",
+      "triangles": 168,
+      "objects": 1
+    },
+    {
+      "group": "Fender_tie",
+      "triangles": 20,
+      "objects": 1
+    },
+    {
+      "group": "Orange_fender.001",
+      "triangles": 168,
+      "objects": 1
+    },
+    {
+      "group": "Fender_tie.001",
+      "triangles": 20,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.043",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.044",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.045",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.046",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.047",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.048",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.049",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.050",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.051",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.052",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.053",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.054",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.055",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.056",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.057",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.058",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.059",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.060",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.061",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.062",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.063",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.064",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.065",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.066",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.067",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.068",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.069",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.070",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.071",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.072",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.073",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.074",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.075",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.076",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.077",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.078",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.079",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.080",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.081",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.082",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.083",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.084",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Black_rubrail.085",
+      "triangles": 28,
+      "objects": 1
+    },
+    {
+      "group": "Orange_fender.002",
+      "triangles": 168,
+      "objects": 1
+    },
+    {
+      "group": "Fender_tie.002",
+      "triangles": 20,
+      "objects": 1
+    },
+    {
+      "group": "Orange_fender.003",
+      "triangles": 168,
+      "objects": 1
+    },
+    {
+      "group": "Fender_tie.003",
+      "triangles": 20,
+      "objects": 1
+    },
+    {
+      "group": "front_cam_support",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "front_cam_mount_plate",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "left_cam_support",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "left_cam_mount_plate",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "right_cam_support",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "right_cam_mount_plate",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "front_lidar_support",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "front_lidar_mount_plate",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "mmwave_front_support",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "mmwave_front_mount_plate",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "GPS_pedestal",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Lower_light_crossbar",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Lamp_housing_left_rear",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Lower_light_crossbar.001",
+      "triangles": 36,
+      "objects": 1
+    },
+    {
+      "group": "Lamp_housing_right_rear",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Lamp_housing_roof_left_front",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Lamp_housing_roof_right_front",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Lamp_housing_roof_left_rear",
+      "triangles": 12,
+      "objects": 1
+    },
+    {
+      "group": "Lamp_housing_roof_right_rear",
+      "triangles": 12,
+      "objects": 1
+    }
+  ],
+  "triangle_count": 68354,
+  "dae_bytes": 8692894,
+  "export_seconds": 20.79,
+  "note": "triangle_count and dae_bytes sum all articulated DAE assets. output_beam_m is hull beam; fenders/outboards may extend outside hull dimensions. Original source scale fields describe the native CAD cache, not the final nonuniform hull resize.",
+  "original_export": {
+    "triangle_count": 1860274,
+    "dae_bytes": 110099608
+  },
+  "blender_version": "5.3.0",
+  "workflow": "Individual Rhino CAD outboards/mast; closed foredeck joint; articulated frames and supported sensors",
+  "moulded_depth_m": 1.58,
+  "body_triangle_count": 34146,
+  "body_dae_bytes": 4196505,
+  "parts": [
+    {
+      "file": "mesh/M10_body.dae",
+      "link": "base_link",
+      "origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "triangles": 34146,
+      "bytes": 4196505
+    },
+    {
+      "file": "mesh/M10_mast.dae",
+      "link": "mast_link",
+      "origin": [
+        0.6999759700945452,
+        0.0,
+        3.4512490715069033
+      ],
+      "triangles": 9248,
+      "bytes": 1045663
+    },
+    {
+      "file": "mesh/M10_left_engine.dae",
+      "link": "left_engine_link",
+      "origin": [
+        -4.945257959812494,
+        0.6202656280583687,
+        0.45102039798251525
+      ],
+      "triangles": 6498,
+      "bytes": 909364
+    },
+    {
+      "file": "mesh/M10_left_propeller.dae",
+      "link": "left_propeller_link",
+      "origin": [
+        -5.523626531823472,
+        0.6186334949019311,
+        -0.426282034144731
+      ],
+      "triangles": 2800,
+      "bytes": 392256
+    },
+    {
+      "file": "mesh/M10_right_engine.dae",
+      "link": "right_engine_link",
+      "origin": [
+        -4.945257959812494,
+        -0.6202656280583687,
+        0.45102039798251525
+      ],
+      "triangles": 6498,
+      "bytes": 909363
+    },
+    {
+      "file": "mesh/M10_right_propeller.dae",
+      "link": "right_propeller_link",
+      "origin": [
+        -5.523626531823472,
+        -0.6186334949019311,
+        -0.426282034144731
+      ],
+      "triangles": 2800,
+      "bytes": 391358
+    },
+    {
+      "file": "mesh/M10_lens_left_front.dae",
+      "link": "light_left_front_link",
+      "origin": [
+        0.7845163941383362,
+        0.461350679397583,
+        3.3292373418807983
+      ],
+      "triangles": 2368,
+      "bytes": 315592
+    },
+    {
+      "file": "mesh/M10_lens_right_front.dae",
+      "link": "light_right_front_link",
+      "origin": [
+        0.7845684885978699,
+        -0.4612664580345154,
+        3.3291791677474976
+      ],
+      "triangles": 2362,
+      "bytes": 313751
+    },
+    {
+      "file": "mesh/M10_lens_mast.dae",
+      "link": "light_mast_link",
+      "origin": [
+        0.7732313275337219,
+        2.1364539861679077e-05,
+        4.348468065261841
+      ],
+      "triangles": 914,
+      "bytes": 114108
+    },
+    {
+      "file": "mesh/M10_lens_left_rear.dae",
+      "link": "light_left_rear_link",
+      "origin": [
+        0.8775510191917419,
+        0.4000000059604645,
+        3.043854236602783
+      ],
+      "triangles": 120,
+      "bytes": 17446
+    },
+    {
+      "file": "mesh/M10_lens_right_rear.dae",
+      "link": "light_right_rear_link",
+      "origin": [
+        0.8775510191917419,
+        -0.4000000059604645,
+        3.043854236602783
+      ],
+      "triangles": 120,
+      "bytes": 17448
+    },
+    {
+      "file": "mesh/M10_lens_roof_left_front.dae",
+      "link": "light_roof_left_front_link",
+      "origin": [
+        1.899999976158142,
+        0.9200000166893005,
+        2.3838541507720947
+      ],
+      "triangles": 120,
+      "bytes": 17510
+    },
+    {
+      "file": "mesh/M10_lens_roof_right_front.dae",
+      "link": "light_roof_right_front_link",
+      "origin": [
+        1.899999976158142,
+        -0.9200000166893005,
+        2.3838541507720947
+      ],
+      "triangles": 120,
+      "bytes": 17512
+    },
+    {
+      "file": "mesh/M10_lens_roof_left_rear.dae",
+      "link": "light_roof_left_rear_link",
+      "origin": [
+        0.6200000047683716,
+        0.9200000166893005,
+        2.3838541507720947
+      ],
+      "triangles": 120,
+      "bytes": 17508
+    },
+    {
+      "file": "mesh/M10_lens_roof_right_rear.dae",
+      "link": "light_roof_right_rear_link",
+      "origin": [
+        0.6200000047683716,
+        -0.9200000166893005,
+        2.3838541507720947
+      ],
+      "triangles": 120,
+      "bytes": 17510
+    }
+  ],
+  "overall_visual_bbox_m": {
+    "min": [
+      -5.598476141823472,
+      -1.620363,
+      -0.6382743000000001
+    ],
+    "max": [
+      5.188946,
+      1.620363,
+      4.589139146221884
+    ]
+  }
+}

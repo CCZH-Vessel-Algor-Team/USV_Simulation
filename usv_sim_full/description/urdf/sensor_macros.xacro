@@ -163,11 +163,29 @@
 
   <!-- PX4-style three-axis payload: yaw (Z), roll (X), then pitch (Y). -->
   <xacro:macro name="gimbal_macro" params="name parent_link:='$(arg namespace)/base_link' xyz:='0 0 0' rpy:='0 0 0' command_prefix:=command/gimbal image_topic:=/image_raw imu_topic:=/imu/data
-                                            camera_update_rate:=30 camera_horizontal_fov:=1.047198 camera_width:=1280 camera_height:=720 camera_near_clip:=0.2 camera_far_clip:=300.0 imu_update_rate:=200">
+                                            camera_update_rate:=30 camera_horizontal_fov:=1.047198 camera_width:=1280 camera_height:=720 camera_near_clip:=0.2 camera_far_clip:=300.0 imu_update_rate:=200 stand_height:=0.0 stand_mass:=0.0 low_poly:=false joint_gain_scale:=1.0 stand_setback:=0.0">
+    <xacro:property name="gimbal_gain_scale" value="${float(joint_gain_scale)}"/>
+    <xacro:property name="support_height" value="${float(stand_height)}"/>
+    <xacro:property name="support_setback" value="${float(stand_setback)}"/>
+    <xacro:property name="support_mass" value="${float(stand_mass)}"/>
+    <xacro:property name="gimbal_mesh_dir" value="${'meshes_lowpoly' if str(low_poly).lower() in ['true', '1'] else 'meshes'}"/>
+    <xacro:property name="support_center_z" value="${-(0.025 + support_height/2)}"/>
+    <xacro:property name="support_reduced_mass" value="${0.30*support_mass/(0.30+support_mass)}"/>
     <link name="${name}_mount_link">
-      <inertial><mass value="0.30"/><inertia ixx="0.002" ixy="0" ixz="0" iyy="0.002" iyz="0" izz="0.002"/></inertial>
-      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/meshes/cgo3_mount_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="gray"><color rgba="0.25 0.25 0.25 1"/></material></visual>
+      <inertial>
+        <origin xyz="${-0.8*support_setback*support_mass/(0.30+support_mass)} 0 ${support_mass*support_center_z/(0.30+support_mass)}"/>
+        <mass value="${0.30+support_mass}"/>
+        <inertia ixx="${0.002+support_mass*support_height**2/12+support_reduced_mass*support_center_z**2}" ixy="0" ixz="0" iyy="${0.002+support_mass*support_height**2/12+support_reduced_mass*support_center_z**2}" iyz="0" izz="${0.002+support_mass*0.025**2/2}"/>
+      </inertial>
+      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/${gimbal_mesh_dir}/cgo3_mount_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="gray"><color rgba="0.25 0.25 0.25 1"/></material></visual>
       <collision><geometry><cylinder radius="0.09" length="0.05"/></geometry></collision>
+      <xacro:if value="${support_height > 0}">
+        <visual name="roof_support"><origin xyz="${-support_setback} 0 ${support_center_z+0.035}"/><geometry><cylinder radius="0.025" length="${support_height+0.07}"/></geometry><material name="gimbal_support_metal"><color rgba="0.50 0.55 0.60 1"/></material></visual>
+        <visual name="roof_support_foot"><origin xyz="${-support_setback} 0 ${-0.025-support_height+0.01}"/><geometry><box size="0.18 0.16 0.02"/></geometry><material name="gimbal_support_white"><color rgba="0.9 0.92 0.94 1"/></material></visual>
+        <collision name="roof_support"><origin xyz="${-support_setback} 0 ${support_center_z+0.035}"/><geometry><cylinder radius="0.025" length="${support_height+0.07}"/></geometry></collision>
+        <visual name="mount_cantilever"><origin xyz="${-support_setback/2} 0 0.045" rpy="0 ${pi/2} 0"/><geometry><cylinder radius="0.018" length="${max(support_setback,0.01)}"/></geometry><material name="gimbal_support_metal"/></visual>
+        <visual name="yaw_axle"><origin xyz="0 0 -0.025"/><geometry><cylinder radius="0.012" length="0.05"/></geometry><material name="gimbal_support_metal"/></visual>
+      </xacro:if>
     </link>
     <joint name="${name}_mount_joint" type="fixed">
       <parent link="${parent_link}"/><child link="${name}_mount_link"/><origin xyz="${xyz}" rpy="${rpy}"/>
@@ -175,7 +193,7 @@
 
     <link name="${name}_yaw_link">
       <inertial><mass value="0.20"/><inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/></inertial>
-      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/meshes/cgo3_vertical_arm_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="dark_gray"><color rgba="0.15 0.15 0.15 1"/></material></visual>
+      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/${gimbal_mesh_dir}/cgo3_vertical_arm_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="dark_gray"><color rgba="0.15 0.15 0.15 1"/></material></visual>
       <collision><geometry><cylinder radius="0.06" length="0.07"/></geometry></collision>
     </link>
     <joint name="${name}_yaw_joint" type="continuous">
@@ -185,7 +203,7 @@
 
     <link name="${name}_roll_link">
       <inertial><mass value="0.15"/><inertia ixx="0.0005" ixy="0" ixz="0" iyy="0.0005" iyz="0" izz="0.0005"/></inertial>
-      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/meshes/cgo3_horizontal_arm_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="black"><color rgba="0.08 0.08 0.08 1"/></material></visual>
+      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/${gimbal_mesh_dir}/cgo3_horizontal_arm_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="black"><color rgba="0.08 0.08 0.08 1"/></material></visual>
       <collision><geometry><box size="0.12 0.05 0.05"/></geometry></collision>
     </link>
     <joint name="${name}_roll_joint" type="revolute">
@@ -207,7 +225,7 @@
 
     <link name="${name}_camera_link">
       <inertial><mass value="0.15"/><inertia ixx="0.0004" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0004"/></inertial>
-      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/meshes/cgo3_camera_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="camera_black"><color rgba="0.02 0.02 0.02 1"/></material></visual>
+      <visual><geometry><mesh filename="package://usv_sim_full/description/models/px4_gimbal/${gimbal_mesh_dir}/cgo3_camera_remeshed_v1.stl" scale="0.001 0.001 0.001"/></geometry><material name="camera_black"><color rgba="0.02 0.02 0.02 1"/></material></visual>
       <collision><geometry><box size="0.10 0.08 0.06"/></geometry></collision>
     </link>
     <joint name="${name}_camera_joint" type="fixed">
@@ -227,13 +245,13 @@
 
     <gazebo>
       <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
-        <joint_name>${name}_roll_joint</joint_name><sub_topic>${command_prefix}/roll</sub_topic><p_gain>0.8</p_gain><i_gain>0.035</i_gain><d_gain>0.02</d_gain><cmd_max>0.3</cmd_max><cmd_min>-0.3</cmd_min>
+        <joint_name>${name}_roll_joint</joint_name><sub_topic>${command_prefix}/roll</sub_topic><p_gain>${0.8*gimbal_gain_scale}</p_gain><i_gain>${0.035*gimbal_gain_scale}</i_gain><d_gain>${0.02*gimbal_gain_scale}</d_gain><cmd_max>0.3</cmd_max><cmd_min>-0.3</cmd_min>
       </plugin>
       <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
-        <joint_name>${name}_pitch_joint</joint_name><sub_topic>${command_prefix}/pitch</sub_topic><p_gain>0.8</p_gain><i_gain>0.01245</i_gain><d_gain>0.015</d_gain><cmd_max>0.3</cmd_max><cmd_min>-0.3</cmd_min>
+        <joint_name>${name}_pitch_joint</joint_name><sub_topic>${command_prefix}/pitch</sub_topic><p_gain>${0.8*gimbal_gain_scale}</p_gain><i_gain>${0.01245*gimbal_gain_scale}</i_gain><d_gain>${0.015*gimbal_gain_scale}</d_gain><cmd_max>0.3</cmd_max><cmd_min>-0.3</cmd_min>
       </plugin>
       <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
-        <joint_name>${name}_yaw_joint</joint_name><sub_topic>${command_prefix}/yaw</sub_topic><p_gain>0.3</p_gain><i_gain>0.01245</i_gain><d_gain>0.015</d_gain><cmd_max>0.3</cmd_max><cmd_min>-0.3</cmd_min>
+        <joint_name>${name}_yaw_joint</joint_name><sub_topic>${command_prefix}/yaw</sub_topic><p_gain>${0.3*gimbal_gain_scale}</p_gain><i_gain>${0.01245*gimbal_gain_scale}</i_gain><d_gain>${0.015*gimbal_gain_scale}</d_gain><cmd_max>0.3</cmd_max><cmd_min>-0.3</cmd_min>
       </plugin>
     </gazebo>
   </xacro:macro>

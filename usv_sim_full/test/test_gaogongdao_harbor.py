@@ -324,6 +324,7 @@ def test_preparation_is_reproducible_and_does_not_need_to_rebuild_green_islands(
     names += ['bridge_landing.json', 'meshes/green_island_001_bridge_landing.mtl',
               'meshes/green_island_001_bridge_landing.obj',
               'meshes/green_island_001_collision_bridge_landing.obj']
-    names += ['gaogongdao_contacts.json', 'meshes/gaogongdao_riprap_collision.obj']
+    names += ['gaogongdao_contacts.json', 'meshes/gaogongdao_riprap_collision.obj',
+              'meshes/gaogongdao_gangways_collision.obj', 'meshes/gaogongdao_gangways_collision.mtl']
     for name in names:
         assert generator.sha256(tmp_path / name) == generator.sha256(CHART / name)

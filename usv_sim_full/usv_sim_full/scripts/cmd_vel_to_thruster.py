@@ -86,6 +86,11 @@ class CmdVelToThruster(Node):
 
         self.declare_parameter('control_rate', 20.0)
         self.declare_parameter('max_thrust', 1000.0)
+        # Negative means retain the legacy symmetric limit.
+        self.declare_parameter('max_reverse_thrust', -1.0)
+        for name in ('surge_linear_drag', 'surge_quadratic_drag', 'yaw_linear_drag', 'yaw_quadratic_drag'):
+            self.declare_parameter(name, 0.0)
+        self.declare_parameter('thruster_half_separation', 0.5)
         self.declare_parameter('v_kp', 2000.0)
         self.declare_parameter('v_ki', 60.0)
         self.declare_parameter('v_kd', 0.0)
@@ -229,23 +234,33 @@ class CmdVelToThruster(Node):
             self._publish_zero_thrust()
             return
 
+        # Each motor supplies half the surge drag; yaw moment is 2*b*diff.
+        drag = lambda linear, quadratic, velocity: linear*velocity + quadratic*velocity*abs(velocity)
+        base += 0.5*drag(self.get_parameter('surge_linear_drag').value,
+                         self.get_parameter('surge_quadratic_drag').value, self.desired_v)
+        arm = self.get_parameter('thruster_half_separation').value
+        if arm > 0.0:
+            diff += drag(self.get_parameter('yaw_linear_drag').value,
+                         self.get_parameter('yaw_quadratic_drag').value, self.desired_w)/(2*arm)
+        reverse = self.get_parameter('max_reverse_thrust').value
+        min_t = -max_t if reverse < 0 else -min(reverse, max_t)
         left = base - diff
         right = base + diff
 
         if left > max_t:
             right -= (left - max_t)
             left = max_t
-        elif left < -max_t:
-            right -= (left + max_t)
-            left = -max_t
+        elif left < min_t:
+            right -= (left - min_t)
+            left = min_t
         if right > max_t:
             left -= (right - max_t)
             right = max_t
-        elif right < -max_t:
-            left -= (right + max_t)
-            right = -max_t
-        left = max(-max_t, min(max_t, left))
-        right = max(-max_t, min(max_t, right))
+        elif right < min_t:
+            left -= (right - min_t)
+            right = min_t
+        left = max(min_t, min(max_t, left))
+        right = max(min_t, min(max_t, right))
 
         rate_limit = self.get_parameter('thrust_rate_limit').value
         if rate_limit > 0.0:

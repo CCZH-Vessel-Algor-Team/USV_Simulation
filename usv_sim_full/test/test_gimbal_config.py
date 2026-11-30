@@ -102,3 +102,12 @@ def test_gimbal_state_accepts_float32_rate_feedback():
     message.angle_rt_rate = [0.0, 1.0, -1.0]
     message.angle_rate_set = [float(rate) for rate in message.angle_rt_rate]
     assert list(message.angle_rate_set) == [0.0, 1.0, -1.0]
+
+
+def test_gimbal_keeps_joint_feedback_without_telemetry_or_other_devices():
+    config=_config()
+    config['visualization']={'enable_telemetry':False}
+    config['robot']['vessel_devices']={'enabled':False}
+    bridges=generate_bridge_config(config)
+    joint_bridges=[b for b in bridges if b['ros_type_name']=='sensor_msgs/msg/JointState']
+    assert len(joint_bridges)==1

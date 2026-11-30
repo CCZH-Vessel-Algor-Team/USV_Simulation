@@ -159,6 +159,7 @@ def test_installed_fleet_spawn_physics_dimensions_roundtrip_and_cleanup(tmp_path
                          '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'])
         launch('manager', [str(Path(get_package_prefix('usv_sim_full'))/'lib/usv_sim_full/dynamic_ship_manager_node'),
                            '--ros-args', '-p', 'use_sim_time:=true', '-p', 'world_name:=fleet_validation',
+                           '-p', 'spawn_world_sdf:='+str(world_file),
                            '-p', 'fleet_spawn_check_map:=false', '-p', "ownship_model:=''",
                            '-p', 'default_mesh_profile:='+str(package/'description/models/target_ship/10m_mesh_profile.yaml')])
         launch('truth', [str(Path(get_package_prefix('ground_truth_sensor_sim'))/'lib/ground_truth_sensor_sim/dynamic_ship_to_ground_truth'),
