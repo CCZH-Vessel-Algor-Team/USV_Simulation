@@ -22,3 +22,18 @@ bash src/usv_simulation/usv_sim_full/test/run_dynamic_storm.sh
 ```
 
 Python 测试隔离外部仿真调用；Qt 测试使用 offscreen 模式。此集合不启动 Gazebo，不能代替真实仿真中的鼠标交互与实体回归。
+
+## 动态船静态场景放置检查
+
+- `test_static_spawn_scene.py`：SDF 层级位姿、完整几何偏移、三角网格通道、桥下净空、闭合地形内部，以及实际 CCS 光伏／码头资源。
+- `test_dynamic_fleet_manager.py`：所有实物后端共用地图、静态几何和目标船检查，自定义网格偏移触碰障碍时不创建实体或发布器。
+- `test_static_spawn_scene_simulation.py`：可选集成测试，使用实际 CCS 静态场景和故意全空白的导航图，检查全部 13 个实物船型在光伏桩柱处被拒绝，船高碰上上部结构也被拒绝；开阔水域和真实通道允许生成，虚拟船行为不变。
+
+集成测试必须先构建并加载工作区，再选择当前未使用的 ROS domain。例如确认 207 空闲后运行：
+
+```bash
+ROS_DOMAIN_ID=207 USV_STATIC_SPAWN_INTEGRATION=1 python3 -B -m pytest -q -s \
+  src/usv_simulation/usv_sim_full/test/test_static_spawn_scene_simulation.py
+```
+
+测试只清理自己创建的进程，并使用独立 `GZ_PARTITION`，不调用主启动入口或全局清理脚本。

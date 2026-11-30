@@ -15,6 +15,7 @@ from usv_interfaces.srv import (
 
 from usv_sim_full.dynamic_ship_catalog import ShipCatalog
 from usv_sim_full.scripts.dynamic_ship_manager_node import DynamicShip, DynamicShipManager
+from usv_sim_full.spawn_scene import StaticSpawnScene, resource_paths
 
 
 @pytest.fixture
@@ -26,6 +27,7 @@ def manager():
         ships={}, _pending_spawns={}, _ships_lock=threading.Lock(),
         _clock_reset=threading.Event(), _registry_revision=0, _last_published_stamp_ns=None,
         _buoy_snapshot=None, count_publishers=Mock(return_value=0),
+        _static_scene=Mock(), _static_scene_error='',
         backend='gazebo', marker_pub=None, dt=.1, pose_feedback_timeout=1.,
         tracked_pub=Mock(), snapshot_pub=Mock(), names_pub=Mock())
     m.get_logger = Mock(return_value=Mock())
@@ -251,3 +253,96 @@ def test_fleet_placement_checks_optional_buoy_manager_and_stale_snapshots(manage
     m.now_ns = 3_000_000_000
     with pytest.raises(ValueError, match='snapshot is stale'):
         m._validate_fleet_placement(model, 1000., 0., 0.)
+
+
+@pytest.mark.parametrize('model_id', ['legacy_10m', 'debug_box', 'debug_cylinder', 'vb_rumba'])
+def test_all_real_model_backends_use_static_scene_and_dynamic_clearance(manager, model_id):
+    model = manager.catalog.get(model_id)
+    manager._static_scene.check.side_effect = ValueError('overlaps static scene obstacle: PV pile')
+    with pytest.raises(ValueError, match='static scene obstacle'):
+        manager._validate_fleet_placement(model, 0., 0., 0.)
+    manager._static_scene.check.side_effect = None
+    manager.get_parameter.side_effect = lambda name: NS(value='usv_1' if name == 'ownship_model' else False)
+    set_frame(manager, 1_000_000_000, {'usv_1': (0., 0., 0.)})
+    with pytest.raises(ValueError, match='overlaps ownship'):
+        manager._validate_fleet_placement(model, 0., 0., 0.)
+
+
+def test_static_index_is_required_even_when_map_check_is_disabled(manager):
+    manager._static_scene, manager._static_scene_error = None, 'missing collision asset'
+    with pytest.raises(ValueError, match='Static spawn scene unavailable.*missing collision asset'):
+        manager._validate_fleet_placement(manager.catalog.get('legacy_10m'), 0., 0., 0.)
+
+
+def test_placement_rectangle_rotates_the_actual_local_geometry_offset(manager):
+    rectangle = manager._placement_rectangle(
+        manager.catalog.get('legacy_10m'), 20., 30., math.pi/2,
+        ((10., -2., -1.), (30., 2., 4.)))
+    assert rectangle == pytest.approx((20., 50., math.pi/2, 20., 4.))
+
+
+@pytest.mark.parametrize('model_id', ['legacy_10m', 'debug_box', 'debug_cylinder', 'vb_rumba'])
+def test_map_and_registered_target_checks_are_not_native_only(manager, model_id):
+    model = manager.catalog.get(model_id)
+    manager._spawn_map = None
+    manager.get_parameter.side_effect = lambda name: NS(value=name == 'fleet_spawn_check_map')
+    with pytest.raises(ValueError, match='Map unavailable'):
+        manager._validate_fleet_placement(model, 0., 0., 0.)
+    manager.get_parameter.side_effect = lambda name: NS(value=False if name == 'fleet_spawn_check_map' else '')
+    manager.ships['other'] = make_ship(manager, 'other', 'legacy_10m')
+    set_frame(manager, 1_000_000_000, {'other': (0., 0., 0.)})
+    with pytest.raises(ValueError, match='overlaps dynamic target'):
+        manager._validate_fleet_placement(model, 0., 0., 0.)
+
+
+def test_profile_override_uses_actual_offset_geometry_and_rejects_before_any_spawn(manager, tmp_path):
+    package = Path(__file__).resolve().parents[1]
+    world = tmp_path/'world.sdf'
+    world.write_text('''<sdf version="1.9"><world name="test"><model name="static_wall">
+      <static>true</static><pose>40 0 0 0 0 0</pose><link name="wall"><collision name="body">
+      <geometry><box><size>4 4 10</size></box></geometry></collision>
+      </link></model></world></sdf>''')
+    profile = tmp_path/'override.yaml'
+    profile.write_text(f'''spawn_z: 0.5
+mesh:
+  uri: "{(package/'description/models/target_ship/10m.dae').as_uri()}"
+  pose_offset:
+    xyz: [40, 0, 0]
+collision_group:
+  pose_offset:
+    xyz: [40, 0, 0]
+boxes:
+  - size_lwh_m: [10, 3.6, 2]
+    pose_xyz_m: [0, 0, 0]
+''')
+    manager._static_scene = StaticSpawnScene(world, resource_paths(package), expected_world='test')
+    manager._spawn_ship_at = DynamicShipManager._spawn_ship_at.__get__(manager)
+    manager.default_mesh_profile, manager.config_base_dir = '', str(tmp_path)
+    manager._spawn_gazebo, manager.create_publisher = Mock(), Mock()
+    req = SpawnDynamicShip.Request(
+        name='offset_profile', model_id='legacy_10m', speed=0., half_distance=100.,
+        mesh_profile=str(profile))
+    req.pose.orientation.w = 1.
+    response = manager.on_spawn(req, SpawnDynamicShip.Response())
+    assert not response.success and 'static_wall' in response.message
+    assert not manager.ships and not manager._pending_spawns
+    manager._spawn_gazebo.assert_not_called()
+    manager.create_publisher.assert_not_called()
+
+
+@pytest.mark.parametrize('text', ['mesh: [invalid', '- unexpected_sequence'])
+def test_bad_profile_returns_failure_without_creating_publishers_or_crashing(manager, tmp_path, text):
+    profile = tmp_path/'bad.yaml'
+    profile.write_text(text)
+    manager._spawn_ship_at = DynamicShipManager._spawn_ship_at.__get__(manager)
+    manager.default_mesh_profile, manager.config_base_dir = '', str(tmp_path)
+    manager._spawn_gazebo, manager.create_publisher = Mock(), Mock()
+    req = SpawnDynamicShip.Request(
+        name='bad_profile', model_id='legacy_10m', speed=0., half_distance=100.,
+        mesh_profile=str(profile))
+    req.pose.orientation.w = 1.
+    response = manager.on_spawn(req, SpawnDynamicShip.Response())
+    assert not response.success and response.message
+    assert not manager.ships and not manager._pending_spawns
+    manager._spawn_gazebo.assert_not_called()
+    manager.create_publisher.assert_not_called()

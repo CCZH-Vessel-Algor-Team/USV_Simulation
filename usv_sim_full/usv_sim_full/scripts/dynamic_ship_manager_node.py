@@ -12,6 +12,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from contextlib import nullcontext
+from types import SimpleNamespace
 import yaml
 
 import rclpy
@@ -39,6 +40,7 @@ from usv_sim_full.dynamic_ship_catalog import (
 from usv_sim_full.pose_feedback import (
     PoseTracker, is_feedback_fresh_ns, yaw_from_quaternion,
 )
+from usv_sim_full.spawn_scene import StaticSpawnScene, resource_paths
 
 
 def _fmt_pose_xyzrpy(xyz, rpy):
@@ -547,6 +549,34 @@ class DynamicShipManager(Node):
         self._catalog_error = ''
         self._spawn_map = None
         self._buoy_snapshot = None
+        self._last_spawn_error = ''
+        self._static_scene = None
+        self._static_scene_error = ''
+        self.declare_parameter(
+            'spawn_world_sdf', '',
+            ParameterDescriptor(read_only=True, description=(
+                'SDF loaded by this Gazebo world; empty selects the installed world_name file. '
+                'Static collision checks are independent of the navigation map.')))
+        if self.backend == 'gazebo':
+            package = get_package_share_directory('usv_sim_full')
+            path = self.get_parameter('spawn_world_sdf').value
+            if not path:
+                path = next((os.path.join(package, 'worlds', self.world_name+suffix)
+                             for suffix in ('.sdf', '.world')
+                             if os.path.isfile(os.path.join(package, 'worlds', self.world_name+suffix))),
+                            os.path.join(package, 'worlds', self.world_name+'.sdf'))
+            try:
+                roots = resource_paths(package, (
+                    os.path.join(get_package_share_directory('vrx_gz'), 'models'),))
+                self._static_scene = StaticSpawnScene(path, roots, expected_world=self.world_name)
+                self.get_logger().info(
+                    f'Static spawn collision index ready: {len(self._static_scene.obstacles)} '
+                    f'collision objects from {path}')
+            except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, ET.ParseError) as error:
+                self._static_scene_error = str(error)
+                self.get_logger().error(
+                    f'Physical target spawning blocked: cannot load static scene: {error}. '
+                    'Set spawn_world_sdf to the SDF actually loaded by Gazebo.')
         try:
             self.catalog = ShipCatalog(self.get_parameter('model_catalog').value)
         except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as error:
@@ -751,7 +781,8 @@ class DynamicShipManager(Node):
             if not self._spawn_ship_at(name, p.x, p.y, yaw, request.half_distance,
                                        model_id, request.speed, virtual=request.virtual_ship,
                                        mesh_profile=request.mesh_profile.strip() or None):
-                raise ValueError('Spawn refused or unconfirmed; see manager log')
+                raise ValueError(getattr(self, '_last_spawn_error', '') or
+                                 'Spawn refused or unconfirmed; see manager log')
             response.success, response.model_name, response.message = True, name, 'Ship created'
         except (ValueError, RuntimeError) as error:
             response.success, response.message = False, str(error)
@@ -765,15 +796,29 @@ class DynamicShipManager(Node):
         if message.header.frame_id == 'map':
             self._buoy_snapshot = message
 
-    def _validate_fleet_placement(self, model, x, y, yaw):
-        if model.backend != 'fleet_sdf':
-            return
+    @staticmethod
+    def _placement_rectangle(model, x, y, yaw, bounds=None):
+        if bounds is None:
+            return x, y, yaw, model.length, model.beam
+        low, high = bounds
+        cx, cy = (low[0]+high[0])/2, (low[1]+high[1])/2
+        c, s = math.cos(yaw), math.sin(yaw)
+        return x+c*cx-s*cy, y+s*cx+c*cy, yaw, high[0]-low[0], high[1]-low[1]
+
+    def _validate_fleet_placement(self, model, x, y, yaw, *, bounds=None, spawn_z=None):
+        """Common preflight for every physical backend, including legacy/debug."""
+        if self._static_scene is None:
+            raise ValueError(f'Static spawn scene unavailable: {self._static_scene_error}')
+        candidate = self._placement_rectangle(model, x, y, yaw, bounds)
         if self.get_parameter('fleet_spawn_check_map').value:
             message = self._spawn_map
             if message is None:
                 raise ValueError('Map unavailable: cannot verify the full vessel footprint')
-            check_water_footprint(message.info, message.data, x, y, yaw, model.length, model.beam)
-        candidate = (x, y, yaw, model.length, model.beam)
+            check_water_footprint(message.info, message.data, *candidate)
+        if bounds is None:
+            bounds = ((-model.length/2, -model.beam/2, -model.draft),
+                      (model.length/2, model.beam/2, model.height))
+        self._static_scene.check(x, y, yaw, model.spawn_z if spawn_z is None else spawn_z, bounds)
         now = self.get_clock().now().nanoseconds
         with self._ships_lock:
             others = [ship for ship in self.ships.values() if not ship.is_virtual]
@@ -786,7 +831,9 @@ class DynamicShipManager(Node):
             if (sample is None or not all(map(math.isfinite, sample[:3])) or
                     not is_feedback_fresh_ns(sample[3], now, self.pose_feedback_timeout)):
                 raise ValueError(f'Need fresh placement feedback for {other.model_name}')
-            if rectangles_overlap(candidate, (*sample[:3], spec.length, spec.beam), margin=2.):
+            other_rectangle = self._placement_rectangle(
+                spec, *sample[:3], getattr(other, 'placement_bounds', None))
+            if rectangles_overlap(candidate, other_rectangle, margin=2.):
                 raise ValueError(f'Vessel footprint overlaps dynamic target {other.model_name}')
         ownship = self.get_parameter('ownship_model').value
         if ownship:
@@ -854,6 +901,8 @@ class DynamicShipManager(Node):
     def _spawn_ship_at(self, name, x, y, yaw, half_dist, model_id, speed,
                        *, virtual=False, mesh_profile=None):
         virtual = virtual or self.backend == 'virtual'
+        self._last_spawn_error = ''
+        sdf_str, placement_bounds = None, None
         try:
             if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,95}', name):
                 raise ValueError('Invalid instance name')
@@ -864,14 +913,28 @@ class DynamicShipManager(Node):
             if not virtual:
                 if mesh_profile and model.backend != 'mesh_profile':
                     raise ValueError('mesh_profile override requires a mesh-profile model')
-                self._validate_fleet_placement(model, x, y, yaw)
-        except (ValueError, TypeError) as error:
+                if self._static_scene is None:
+                    raise ValueError(f'Static spawn scene unavailable: {self._static_scene_error}')
+                profile = mesh_profile or self.default_mesh_profile
+                # Prepare the exact SDF before creating publishers, bridges or entities.
+                # Include visual overhangs, cabins, link offsets and profile overrides.
+                sdf_str = self._generate_sdf(SimpleNamespace(
+                    model_spec=model, model_name=name, shape=model.backend,
+                    mesh_profile=profile, color=(1.0, 0.2, 0.2)))
+                placement_bounds = self._static_scene.vessel_bounds(sdf_str, self.config_base_dir)
+                self._validate_fleet_placement(
+                    model, x, y, yaw, bounds=placement_bounds,
+                    spawn_z=self._spawn_height(model, profile))
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError,
+                ET.ParseError, yaml.YAMLError) as error:
+            self._last_spawn_error = str(error)
             self.get_logger().error(f'Spawn rejected: {error}')
             return False
         with self._ships_lock:
             if name in self.ships or any(
                     ship.model_name == name for ship in self._retired_ships):
-                self.get_logger().error(f"Ship '{name}' already exists or has cleanup pending")
+                self._last_spawn_error = f"Ship '{name}' already exists or has cleanup pending"
+                self.get_logger().error(self._last_spawn_error)
                 return False
         target_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, name))
         pose = Pose()
@@ -889,6 +952,7 @@ class DynamicShipManager(Node):
             node=self, config_base_dir=self.config_base_dir,
             world_name=self.world_name, model_spec=model, is_virtual=virtual,
         )
+        ship.placement_bounds = placement_bounds
 
         if virtual:
             with self._ships_lock:
@@ -901,11 +965,11 @@ class DynamicShipManager(Node):
             return True
 
         try:
-            sdf_str = self._generate_sdf(ship)
             # A synchronous bridge failure must not create a Gazebo entity.
             ship.start_bridge()
             self._spawn_gazebo(ship, sdf_str)
         except Exception as e:
+            self._last_spawn_error = str(e)
             self._cleanup_ship(ship)
             self.get_logger().error(f'spawn failed: {e}')
             return False
@@ -1195,6 +1259,24 @@ class DynamicShipManager(Node):
         """
         return sdf
 
+    def _spawn_height(self, model, mesh_profile, shape=None):
+        """Keep placement geometry at the exact height passed to Gazebo create."""
+        backend = model.backend if model is not None else shape
+        if backend == 'fleet_sdf':
+            return model.spawn_z
+        z = .5
+        if backend == 'mesh_profile':
+            profile_path = _resolve_profile_path(mesh_profile, self.config_base_dir)
+            if profile_path and os.path.isfile(profile_path):
+                with open(profile_path, 'r') as stream:
+                    data = yaml.safe_load(stream) or {}
+                profile_z = float(data.get('spawn_z', 0.0))
+                if profile_z != 0.0:
+                    z = profile_z
+        if not math.isfinite(z):
+            raise ValueError('Non-finite vessel spawn height')
+        return z
+
     def _spawn_gazebo(self, ship, sdf_str):
         """Dispatch only for an absent name and verify creation in the scene.
 
@@ -1202,17 +1284,7 @@ class DynamicShipManager(Node):
         :param sdf_str: Prepared model SDF.
         :raises RuntimeError: Preflight or creation cannot be confirmed.
         """
-        z = 0.5
-        if ship.model_spec is not None and ship.model_spec.backend == 'fleet_sdf':
-            z = ship.model_spec.spawn_z
-        elif ship.shape == 'mesh_profile':
-            profile_path = _resolve_profile_path(ship.mesh_profile, self.config_base_dir)
-            if profile_path and os.path.isfile(profile_path):
-                with open(profile_path, 'r') as f:
-                    data = yaml.safe_load(f) or {}
-                profile_spawn_z = float(data.get('spawn_z', 0.0))
-                if profile_spawn_z != 0.0:
-                    z = profile_spawn_z
+        z = self._spawn_height(ship.model_spec, ship.mesh_profile, ship.shape)
 
         tmp_sdf_path = None
         try:

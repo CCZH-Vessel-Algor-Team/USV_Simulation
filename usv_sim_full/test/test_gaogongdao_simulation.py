@@ -104,7 +104,10 @@ def test_installed_ccs_harbor_render_deck_shore_and_open_water(tmp_path, monkeyp
     cameras = {'oblique': (-440, 100, 280, -110, 400, 2),
                'topdown': (-90, 420, 650, -90, 420, 0),
                'context': (-800, -500, 600, -100, 600, 0),
-               'landing': (-105, 510, 35, -43, 584, 3.2)}
+               'landing': (-105, 510, 35, -43, 584, 3.2),
+               'south_moorings': (-239, 181, 24, -198, 227, .25),
+               'north_moorings': (-185, 328, 22, -145, 379, .25),
+               'waterline': (-214, 214, 1.0, -200, 229, .25)}
     for name, (x, y, z, tx, ty, tz) in cameras.items():
         yaw = math.atan2(ty - y, tx - x)
         pitch = math.atan2(z - tz, math.hypot(tx - x, ty - y))
@@ -235,7 +238,7 @@ def test_installed_ccs_harbor_render_deck_shore_and_open_water(tmp_path, monkeyp
         assert 'This submesh will be' not in text
         (tmp_path / 'validation.json').write_text(json.dumps(result, indent=2) + '\n')
         print('PASS: installed CCS harbor, unchanged island contact, deck and waterline collision, '
-              'open water, connected deck/landing, GPU lidar and four rendered views. Artifacts:', tmp_path)
+              'open water, connected deck/landing, GPU lidar and seven rendered views. Artifacts:', tmp_path)
     finally:
         for topic in topics:
             gz.unsubscribe(topic)

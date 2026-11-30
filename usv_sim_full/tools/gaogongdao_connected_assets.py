@@ -21,6 +21,9 @@ ROAD_Z = 3.2
 COLLISION_BOTTOM = -5.
 MIDDLE_BERTH_CLEAR_WIDTH = 4.06
 MIDDLE_BERTH_DEPTH = 6.0
+PONTOON_DECK_Z = .25
+MOORED_BOAT_CLEARANCE = .6
+GANGWAY_CONTACT_MESH = 'gaogongdao_gangways_collision.obj'
 MATERIALS = {
     'concrete': ((151, 149, 136), 8., .9, 1024),
     'stone': ((121, 119, 104), 3.5, .95, 1024),
@@ -399,6 +402,154 @@ def resize_middle_berths(concrete, roof):
                     'finger_length_m': round(_rect_frame(points_of(fingers[0]))[2], 3)}
 
 
+def arrange_moorings(groups):
+    """Lower the boards, grade their gangways and keep two complete boats per end group.
+
+    Work on generated triangles only. Cabins and windows belong to the hull's
+    footprint, even though the source batches them into other material meshes.
+    Keep the middle berths empty and retain every board's horizontal geometry.
+    """
+    groups = {name: triangles.copy() for name, triangles in groups.items()}
+    boats = []
+    for color in ('blue', 'red'):
+        for component in _triangle_components(groups[color]):
+            triangles = groups[color][component]
+            points = triangles.reshape(-1, 3)
+            center, axis, length, width = _rect_frame(points)
+            normal = np.array([-axis[1], axis[0]])
+            u = (points[:, :2]-center)@axis
+            v = (points[:, :2]-center)@normal
+            # The pointed end is the bow; a rectangle's axis alone loses its sign.
+            ends = [np.ptp(v[np.isclose(u, end, atol=1e-3)])
+                    for end in (u.min(), u.max())]
+            forward = axis if ends[1] < ends[0] else -axis
+            boats.append({'color': color, 'center': center, 'forward': forward,
+                          'length': length, 'width': width,
+                          'footprint': shapely.MultiPoint(points[:, :2]).convex_hull,
+                          'parts': {color: triangles}})
+    if len(boats) != 14:
+        raise ValueError(f'Expected fourteen source boats, found {len(boats)}')
+    for material in ('concrete', 'dark'):
+        keep = np.ones(len(groups[material]), dtype=bool)
+        for component in _triangle_components(groups[material]):
+            triangles = groups[material][component]
+            points = triangles.reshape(-1, 3)
+            if points[:, 2].min() < .9 or points[:, 2].max() > 2.5:
+                continue
+            footprint = shapely.MultiPoint(points[:, :2]).convex_hull
+            owners = [boat for boat in boats
+                      if boat['footprint'].buffer(1e-3).covers(footprint)]
+            if not owners:
+                continue
+            if len(owners) != 1 or material in owners[0]['parts']:
+                raise ValueError('Ambiguous source boat cabin/window ownership')
+            owners[0]['parts'][material] = triangles
+            keep[component] = False
+        groups[material] = groups[material][keep]
+    if any(set(boat['parts']) != {boat['color'], 'concrete', 'dark'} for boat in boats):
+        raise ValueError('A source boat is missing its cabin or windows')
+    # Reuse the shortest original red/blue boats without resizing their geometry.
+    templates = {color: min((boat for boat in boats if boat['color'] == color),
+                            key=lambda boat: round(boat['length'], 3))
+                 for color in ('blue', 'red')}
+    groups['blue'] = np.empty((0, 3, 3))
+    groups['red'] = np.empty((0, 3, 3))
+    mains = [c for c in _triangle_components(groups['roof'])
+             if groups['roof'][c][:, :, 2].max() < 2
+             and np.ptp(groups['roof'][c][:, :, 0]) > 20]
+    mains.sort(key=lambda c: groups['roof'][c][:, :, 1].mean())
+    fingers = [c for c in _triangle_components(groups['concrete'])
+               if groups['concrete'][c][:, :, 2].max() < 2]
+    ramps = [c for c in _triangle_components(groups['concrete'])
+             if groups['concrete'][c][:, :, 2].min() > 2
+             and groups['concrete'][c][:, :, 2].max() < 2.5
+             and np.ptp(groups['concrete'][c][:, :, 0]) > 8]
+    if (len(mains), len(fingers), len(ramps)) != (3, 9, 3):
+        raise ValueError('Expected three main pontoons, nine fingers and three gangways')
+    ramp_faces, layout_boats, layout_ramps = [], [], []
+    selected_fingers, selected_ramps = set(), set()
+    for group, main in zip(('south', 'middle', 'north'), mains):
+        points = groups['roof'][main].reshape(-1, 3)
+        center, axis, _, width = _rect_frame(points)
+        if axis[0] < 0:
+            axis = -axis
+        outward = np.array([axis[1], -axis[0]])
+        local_fingers = [c for c in fingers
+                         if np.linalg.norm(groups['concrete'][c].reshape(-1, 3)[:, :2].mean(0)-center) < 30]
+        local_fingers.sort(key=lambda c: np.dot(
+            groups['concrete'][c].reshape(-1, 3)[:, :2].mean(0)-center, axis))
+        local_ramps = [c for c in ramps
+                       if np.linalg.norm(groups['concrete'][c].reshape(-1, 3)[:, :2].mean(0)-center) < 30]
+        if len(local_fingers) != 3 or len(local_ramps) != 1:
+            raise ValueError(f'Unexpected {group} pontoon components')
+        selected_fingers.update(tuple(c) for c in local_fingers)
+        selected_ramps.update(tuple(c) for c in local_ramps)
+        groups['roof'][main, :, 2] += PONTOON_DECK_Z-points[:, 2].max()
+        for component in local_fingers:
+            groups['concrete'][component, :, 2] += (
+                PONTOON_DECK_Z-groups['concrete'][component][:, :, 2].max())
+        ramp = local_ramps[0]
+        points = groups['concrete'][ramp].reshape(-1, 3)
+        ramp_center, ramp_axis, _, _ = _rect_frame(points)
+        if np.dot(ramp_axis, ramp_center-center) < 0:
+            ramp_axis = -ramp_axis
+        u = (points[:, :2]-ramp_center)@ramp_axis
+        low, high = u.min(), u.max()
+        top = points[:, 2].max()
+        points[:, 2] += PONTOON_DECK_Z+(ROAD_Z-PONTOON_DECK_Z)*(u-low)/(high-low)-top
+        groups['concrete'][ramp] = points.reshape(-1, 3, 3)
+        ramp_faces.extend(points.reshape(-1, 3, 3))
+        layout_ramps.append({
+            'group': group, 'low_end_local_xy_m': (ramp_center+ramp_axis*low).tolist(),
+            'high_end_local_xy_m': (ramp_center+ramp_axis*high).tolist(),
+            'low_deck_z_m': PONTOON_DECK_Z, 'high_deck_z_m': ROAD_Z,
+        })
+        if group == 'middle':
+            continue
+        _, forward, _, _ = _rect_frame(groups['concrete'][local_fingers[0]].reshape(-1, 3))
+        if np.dot(forward, outward) < 0:
+            forward = -forward
+        for bay, color in enumerate(('blue', 'red')):
+            boat = templates[color]
+            angle = math.atan2(forward[1], forward[0])-math.atan2(
+                boat['forward'][1], boat['forward'][0])
+            rotation = np.array([[math.cos(angle), -math.sin(angle)],
+                                 [math.sin(angle), math.cos(angle)]])
+            hull = boat['parts'][color].reshape(-1, 3)
+            offset = (hull[:, :2]-boat['center'])@rotation.T
+            adjacent = [groups['concrete'][c].reshape(-1, 3)[:, :2].mean(0)
+                        for c in local_fingers[bay:bay+2]]
+            position = np.mean(adjacent, axis=0)
+            # The stern stays clear of the main board; the bow faces open water.
+            required = width/2+MOORED_BOAT_CLEARANCE-(offset@outward).min()
+            position += forward*(required-np.dot(position-center, outward))/np.dot(forward, outward)
+            for material, triangles in boat['parts'].items():
+                moved = triangles.copy()
+                moved[:, :, :2] = (moved[:, :, :2]-boat['center'])@rotation.T+position
+                groups[material] = np.concatenate((groups[material], moved))
+            layout_boats.append({
+                'group': group, 'bay': bay, 'color': color,
+                'center_local_xy_m': position.tolist(),
+                'bow_yaw_rad': math.atan2(forward[1], forward[0]),
+                'source_center_local_xy_m': boat['center'].tolist(),
+                'hull_length_m': round(boat['length'], 3),
+                'hull_width_m': round(boat['width'], 3),
+            })
+    if len(selected_fingers) != 9 or len(selected_ramps) != 3:
+        raise ValueError('A pontoon component was selected twice or not at all')
+    layout = {
+        'waterline_z_m': 0., 'pontoon_deck_z_m': PONTOON_DECK_Z,
+        'minimum_main_clearance_m': MOORED_BOAT_CLEARANCE,
+        'boats_by_group': {'south': 2, 'middle': 0, 'north': 2},
+        'boats': layout_boats, 'gangways': layout_ramps,
+        'gangway_contact_mesh': 'meshes/'+GANGWAY_CONTACT_MESH,
+        'policy': 'Static boards partly immersed at the mean waterline; four complete original '
+                  'boats face open water, one per outer-group berth. Middle berths stay empty. '
+                  'No source assets, horizontal board geometry, shoreline or navigation map changed.',
+    }
+    return groups, layout, np.asarray(ramp_faces)
+
+
 def style_land(chart_dir, output_dir):
     source = chart_dir/'textures/green_island_001_albedo.jpg'
     rgb = cv2.cvtColor(cv2.imread(str(source)), cv2.COLOR_BGR2RGB).astype(np.float32)
@@ -660,6 +811,8 @@ def build(chart_dir, harbor_dir, output_dir, chart_root, harbor_root, pose, read
             concrete.append(t)
     groups['concrete'] = np.array(concrete)
     groups['concrete'], middle_berth = resize_middle_berths(groups['concrete'], groups['roof'])
+    groups, mooring_layout, gangways = arrange_moorings(groups)
+    write_mesh(output_dir/'meshes'/GANGWAY_CONTACT_MESH, gangways, 'concrete')
     # Small irregular riprap pieces along the extension, batched with existing stones.
     rng = np.random.default_rng(1004)
     cube = np.array([[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]])
@@ -737,6 +890,7 @@ def build(chart_dir, harbor_dir, output_dir, chart_root, harbor_root, pose, read
         'water_gap_m': shapely.Point(-91, 432.414214).distance(mainland),
         'source_stones': source_stone_count, 'new_riprap_triangles': len(stones),
         'middle_berth': middle_berth,
+        'mooring_layout': mooring_layout,
         'material_groups': sorted(groups),
         'style': 'Muted weathered concrete, warm gray rocks, blue-gray roofs; no global lighting/water changes.',
     }
