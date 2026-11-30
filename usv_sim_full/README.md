@@ -29,6 +29,25 @@ ros2 launch usv_sim_full main.launch.py config_path:=/path/to/full_config.yaml
 
 主配置文件为 `config/full_config.yaml`。
 
+## M10 10.32 米船模型
+
+`description/models/M10-Base/` 根据 `M10总体加工文件（含内饰）.3dm`，使用 Blender
+按船长 10.32 m、船宽 2.86 m、型深 1.58 m、满载船壳吃水 0.60 m 重新装配。
+驾驶舱和前甲板连续，传感器有实体支架，救生圈固定于后部两舷。
+
+- 全部分件约 6.75 万三角面、8.54 MB DAE；船体、原 CAD 桅杆、左右发动机、螺旋桨和灯罩分别导出。
+- `M10_lowpoly.blend` 是可编辑源文件；推进器随转向/起翘关节运动，雷达随桅杆倒伏。
+- 保留 `usv_voice_control` 命令与状态接口：9 灯、倒桅和左右独立/同时起翘；调试台端口 8766，仿真默认关闭真实串口。
+- 总/净吨位 8/2 只作为登记信息，质量按 0.60 m 吃水排水体积估计约 6.58 t；重心、惯量、阻尼仍需实船校准。
+
+```bash
+ros2 launch usv_bringup system.launch.py \
+  system_config_file:=<工作空间>/src/usv_bringup/config/system/system_sim_m10.yaml
+```
+
+安装、物理参数、CAD 重建命令和验证边界见
+[M10 模型说明](description/models/M10-Base/README.md)。M5 默认参数保留原值。
+
 ### CCS 水面与波浪增益
 
 `ccs_open_water_crop` 在出生点和附近水域加密水面网格，远海仍用粗网格，
@@ -45,10 +64,7 @@ ros2 launch usv_sim_full main.launch.py config_path:=/path/to/full_config.yaml
 统一港口与近岸山体材质，保留绿色岛屿主体、水面及其他场景设置。新增堤路改变局部岸线，
 仿真及 PX4 SITL profile 使用对应的派生导航图；原 ENC 海图和实船配置保留。
 港口外观、碰撞和接岸参数以当前世界与模型配置为准。
-三组浮桥桥面统一为静水面以上 0.25 m，底部入水，接岸引桥由岸面平滑降至浮桥。
-装饰船减至 4 艘：南、北组各 2 艘，一泊位一船，船艏朝向开阔水域；中组留空，
-保留 4.06 m 净宽、6.00 m 进深。船舱、窗户与船体一同调整，浮桥、引桥及船只碰撞同步更新。
-护坡石碰撞、原始港口模型、岸线和导航地图不变；上述装饰船和浮桥仍为静态物体，不随波浪运动。
+护坡石、12 个浮桥构件和 14 艘装饰船已加入简化静态碰撞；外观与导航地图保持不变。
 
 ### CCS 海上光伏场与陆地风机
 
@@ -108,26 +124,6 @@ PoseWithCovarianceStamped；两条路径均拒绝非法坐标系与非有限值�
 `legacy_10m`、`debug_box`、`debug_cylinder` 对应原有的默认船和调试形状。生成请求的
 `virtual_ship: true` 只创建航迹；`mesh_profile` 可选，用来覆盖采用网格配置的仿真船。
 `ros2 launch usv_sim_full dynamic_targets.launch.py` 可单独运行虚拟后端，不启动 Gazebo。
-
-#### 实物船生成前检查
-
-所有实物船型（含默认 10 米船、调试方块和圆柱）共用放置检查；虚拟船仍只生成航迹，不受物理放置限制。
-检查范围按实际生成 SDF 中的碰撞与可视几何计算，包含船舱、桅杆、网格缩放、link 偏移和自定义 `mesh_profile`，
-水平额外留 2 m、竖向留 0.25 m；创建前还会检查地图、本船、已登记的实物目标和动态浮标。
-`fleet_spawn_check_map` 保留原参数名，现对所有实物船型生效；关闭它只跳过地图，不跳过静态场景及其他实物目标检查。
-
-静态场景索引在节点启动时读取与 `world_name` 对应的已安装 `.sdf`/`.world` 文件，
-逐级解析 include、model、link 和 collision 的位姿。它不依赖 `/map`，因此导航地图未标记的光伏桩柱、上部结构、
-码头浮桥和桥墩也能拒绝重叠生成。碰撞网格按三角面及闭合体检测，不以整个岛屿、桥梁或光伏合批区块的大包围盒封锁水域；
-圆柱、球等解析形状采用保守定向包络。实际净空足够的桥下水域及设施间通道仍可放置小船。
-
-使用外部世界文件时，给 `dynamic_ship_manager_node` 设置只读参数 `spawn_world_sdf:=/absolute/path/world.sdf`，
-必须与 Gazebo 实际加载的世界一致。仅使用本地资源，不下载 Fuel 模型；资源缺失、世界名不匹配或不支持的几何／语义位姿会阻止
-实物船生成并记录原因，服务也返回具体拒绝信息。当前支持 box、cylinder、sphere、capsule、ellipsoid、plane 及 OBJ/DAE/STL 网格；
-带 `relative_to` 的外部场景须先解析成显式位姿。不修改导航地图，也不改变 Gazebo 物理步长。
-
-索引是启动时的静态快照；修改世界文件后须重启管理节点，不跟踪 GUI 中临时移动或额外插入的静态模型。
-本检查只判断生成位置，不验证整条往返航线，也不代替目标船航行时的避障。
 
 **添加风暴**（`s`）与面板选中的虚拟动态船也采用同样的单击／拖拽交互，操作备注位于各自面板最下方：
 
@@ -256,3 +252,13 @@ barrier 第三段 8m、lateral margin 0.3m（第一段 5.3m）。`heading_smooth
 - [功能包架构](docs/ARCHITECTURE.md)
 - [数据流输入输出](docs/DATA_FLOW.md)
 - [变更记录](CHANGELOG.md)
+
+## 本船历史航迹
+
+仿真主入口默认启动独立 `history_path` 节点，在 RViz 显示限时连续航迹；新规划任务自动清空上一段。保留时长可在 `env_panel/HistoryPathSettings` 设置面板中调整，面板默认不自动打开，需要时通过 `Panels → Add New Panel` 添加；默认值位于 `config/history_path.yaml`。文件位置、原理和修改方法见[历史航迹显示说明](docs/HISTORY_PATH.md)。
+
+三轴云台摄像头的模型、数据链路和 ROS 接口见 [云台相机说明](docs/gimbal_camera.md)。
+
+### M10 三轴云台
+
+M10 已启用远端 develop 的 `payload_gimbal` 模型及 ROS 控制接口，保留原三路固定相机。安装支架和低面数网格仅供 M10 使用；详见 [云台说明](docs/gimbal_camera.md)。`usv_nav` 中此前新增的航向控制改动已撤回，原插件已重新构建。
