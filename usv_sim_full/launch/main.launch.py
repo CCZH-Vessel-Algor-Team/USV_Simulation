@@ -387,6 +387,7 @@ def launch_setup(context, *args, **kwargs):
 
     for idx, ship in enumerate(session_robots):
         block = ship_blocks[idx] if idx < len(ship_blocks) else {}
+        sanitized = re.sub(r"[^A-Za-z0-9_\-]", '_', str(ship['name']))
         ship_maritime = block_has_maritime_radar(block)
         radar_sensor_name, radar_output_topic = block_first_maritime_radar(block)
         spawn_pose = ship.get('spawn_pose', [0.0, 0.0, 0.5, 0.0, 0.0, 0.0])
@@ -425,6 +426,37 @@ def launch_setup(context, *args, **kwargs):
             }.items()
         )
         launch_items.append(robot_launch)
+
+        for sensor in block.get('sensors', []):
+            if (
+                not sensor.get('enabled', True)
+                or str(sensor.get('type', '')).lower() != 'gimbal'
+            ):
+                continue
+            gimbal_name = str(sensor.get('name', 'payload_gimbal'))
+            limits = sensor.get('limits', {})
+            gimbal_node_kwargs = quiet_ros_node_kwargs(verbose_s)
+            # Keep optional-gimbal startup failures visible in the terminal.
+            gimbal_node_kwargs['output'] = 'screen'
+            launch_items.append(
+                Node(
+                    package='usv_sim_full',
+                    executable='gimbal_controller',
+                    name=f'gimbal_controller_{sanitized}_{gimbal_name}',
+                    parameters=[{
+                        'robot_name': ship['name'],
+                        'gimbal_name': gimbal_name,
+                        'control_topic': sensor.get('control_topic', ''),
+                        'joint_states_topic': f'/model/{sanitized}/joint_state',
+                        'roll_min_rad': limits.get('roll_min_rad', -0.785398),
+                        'roll_max_rad': limits.get('roll_max_rad', 0.785398),
+                        'pitch_min_rad': limits.get('pitch_min_rad', -2.35619),
+                        'pitch_max_rad': limits.get('pitch_max_rad', 0.7854),
+                        'use_sim_time': True,
+                    }],
+                    **gimbal_node_kwargs,
+                )
+            )
 
     enable_tf_relay_s = LaunchConfiguration('enable_tf_namespace_relay').perform(
         context
