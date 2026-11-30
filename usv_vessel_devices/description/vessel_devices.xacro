@@ -196,6 +196,8 @@
         <mast_max_angle>${cfg['mast_max_angle']}</mast_max_angle>
         <mast_speed>${cfg['mast_speed']}</mast_speed>
         <mast_tolerance>${cfg['mast_tolerance']}</mast_tolerance>
+        <mast_effort>${cfg.get('mast_effort',100.0)}</mast_effort>
+        <mast_gravity_compensation>${'true' if cfg.get('mast_gravity_compensation',False) else 'false'}</mast_gravity_compensation>
         <lamp><name>left_front</name><link>${ns}/light_left_front_link</link><color>1 0 0 1</color></lamp>
         <lamp><name>left_rear</name><link>${ns}/light_left_rear_link</link><color>1 0 0 1</color></lamp>
         <lamp><name>right_front</name><link>${ns}/light_right_front_link</link><color>0 1 0 1</color></lamp>

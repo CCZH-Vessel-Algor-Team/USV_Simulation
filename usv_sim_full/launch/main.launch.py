@@ -56,6 +56,45 @@ from usv_sim_full.launch_config_helpers import (
 )
 
 
+def _history_path_action(context):
+    """默认使用 YAML 中的时长，仅在调用方明确指定时覆盖。"""
+    if LaunchConfiguration('enable_history_path').perform(context).lower() != 'true':
+        return []
+    sim_share = get_package_share_directory('usv_sim_full')
+    overrides = {
+        'use_sim_time': LaunchConfiguration('use_sim_time'),
+        'odom_topic': LaunchConfiguration('odom_topic'),
+    }
+    duration = LaunchConfiguration('history_duration_sec').perform(context).strip()
+    if duration:
+        overrides['history_duration_sec'] = float(duration)
+    return [Node(
+        package='usv_sim_full', executable='history_path', name='history_path',
+        namespace='/', output='screen',
+        parameters=[
+            os.path.join(sim_share, 'config', 'history_path.yaml'),
+            overrides,
+        ],
+    )]
+
+
+def _append_history_displays(rviz_config_path):
+    """给本次会话补入历史航迹显示，不自动打开设置面板。"""
+    template_path = os.path.join(
+        get_package_share_directory('usv_sim_full'), 'rviz', 'three_vision_one_mmwave.rviz')
+    with open(template_path, encoding='utf-8') as stream:
+        template = yaml.safe_load(stream)
+    with open(rviz_config_path, encoding='utf-8') as stream:
+        config = yaml.safe_load(stream)
+    displays = config.setdefault('Visualization Manager', {}).setdefault('Displays', [])
+    display = next(d for d in template['Visualization Manager']['Displays']
+                   if d.get('Name') == '本船历史航迹')
+    if not any(d.get('Name') == display['Name'] for d in displays):
+        displays.append(display)
+    with open(rviz_config_path, 'w', encoding='utf-8') as stream:
+        yaml.safe_dump(config, stream, allow_unicode=True, sort_keys=False)
+
+
 def _ensure_list(x):
     if x is None:
         return []
@@ -295,6 +334,9 @@ def launch_setup(context, *args, **kwargs):
         except Exception as e:
             print(f"Warning: Could not modify rviz config with radar displays: {e}")
 
+    if LaunchConfiguration('enable_history_path').perform(context).lower() == 'true':
+        _append_history_displays(rviz_config_path)
+
     infra_sim_include = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([
             get_package_share_directory('usv_sim_full'),
@@ -316,6 +358,7 @@ def launch_setup(context, *args, **kwargs):
             )
         )
     launch_items.append(infra_sim_include)
+    launch_items.extend(_history_path_action(context))
 
     # session.rviz 的 Fixed Frame 为 map；发布 map->{robot}/odom，否则点云/相机等无法变换到 map
     if not external_localization:
@@ -344,6 +387,7 @@ def launch_setup(context, *args, **kwargs):
 
     for idx, ship in enumerate(session_robots):
         block = ship_blocks[idx] if idx < len(ship_blocks) else {}
+        sanitized = re.sub(r"[^A-Za-z0-9_\-]", '_', str(ship['name']))
         ship_maritime = block_has_maritime_radar(block)
         radar_sensor_name, radar_output_topic = block_first_maritime_radar(block)
         spawn_pose = ship.get('spawn_pose', [0.0, 0.0, 0.5, 0.0, 0.0, 0.0])
@@ -358,6 +402,8 @@ def launch_setup(context, *args, **kwargs):
                 'robot_name': ship['name'],
                 'urdf_path': ship['urdf_path'],
                 'bridge_config_path': ship['bridge_yaml_path'],
+                'hull_draft_params': yaml.safe_dump(
+                    block.get('draft_params', {}), default_flow_style=True),
                 'obstacle_layout_path': obstacle_layout_path,
                 'radar_sensor_name': radar_sensor_name,
                 'radar_ros_topic': radar_output_topic,
@@ -382,6 +428,37 @@ def launch_setup(context, *args, **kwargs):
             }.items()
         )
         launch_items.append(robot_launch)
+
+        for sensor in block.get('sensors', []):
+            if (
+                not sensor.get('enabled', True)
+                or str(sensor.get('type', '')).lower() != 'gimbal'
+            ):
+                continue
+            gimbal_name = str(sensor.get('name', 'payload_gimbal'))
+            limits = sensor.get('limits', {})
+            gimbal_node_kwargs = quiet_ros_node_kwargs(verbose_s)
+            # Keep optional-gimbal startup failures visible in the terminal.
+            gimbal_node_kwargs['output'] = 'screen'
+            launch_items.append(
+                Node(
+                    package='usv_sim_full',
+                    executable='gimbal_controller',
+                    name=f'gimbal_controller_{sanitized}_{gimbal_name}',
+                    parameters=[{
+                        'robot_name': ship['name'],
+                        'gimbal_name': gimbal_name,
+                        'control_topic': sensor.get('control_topic', ''),
+                        'joint_states_topic': f'/model/{sanitized}/joint_state',
+                        'roll_min_rad': limits.get('roll_min_rad', -0.785398),
+                        'roll_max_rad': limits.get('roll_max_rad', 0.785398),
+                        'pitch_min_rad': limits.get('pitch_min_rad', -2.35619),
+                        'pitch_max_rad': limits.get('pitch_max_rad', 0.7854),
+                        'use_sim_time': True,
+                    }],
+                    **gimbal_node_kwargs,
+                )
+            )
 
     enable_tf_relay_s = LaunchConfiguration('enable_tf_namespace_relay').perform(
         context
@@ -652,6 +729,21 @@ def generate_launch_description():
             'use_sim_time',
             default_value='true',
             description='Use simulation clock'
+        ),
+        DeclareLaunchArgument(
+            'enable_history_path', default_value='true',
+            description=(
+                '启动独立本船历史航迹节点，并在会话 RViz 中添加航迹显示；'
+                '设置面板不自动打开，可在需要时手动添加。'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'history_duration_sec', default_value='',
+            description='历史保留时长覆盖，单位秒；空值使用 config/history_path.yaml。',
+        ),
+        DeclareLaunchArgument(
+            'odom_topic', default_value='/usv_1/odom',
+            description='历史航迹订阅的本船定位话题，不修改定位源或导航配置。',
         ),
 
         DeclareLaunchArgument(
