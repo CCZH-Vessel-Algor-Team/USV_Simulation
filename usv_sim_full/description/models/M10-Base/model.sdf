@@ -1,0 +1,128 @@
+<?xml version='1.0' encoding='utf-8'?>
+<sdf version="1.9">
+  <model name="M10-Base">
+    <static>true</static>
+    <link name="base_link">
+      <visual name="assembly_0">
+        <pose>0.0 0.0 0.0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_body.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_1">
+        <pose>0.6999759700945452 0.0 3.4512490715069033 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_mast.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_2">
+        <pose>-4.945257959812494 0.6202656280583687 0.45102039798251525 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_left_engine.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_3">
+        <pose>-5.523626531823472 0.6186334949019311 -0.426282034144731 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_left_propeller.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_4">
+        <pose>-4.945257959812494 -0.6202656280583687 0.45102039798251525 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_right_engine.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_5">
+        <pose>-5.523626531823472 -0.6186334949019311 -0.426282034144731 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_right_propeller.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_6">
+        <pose>0.7845163941383362 0.461350679397583 3.3292373418807983 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_left_front.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_7">
+        <pose>0.7845684885978699 -0.4612664580345154 3.3291791677474976 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_right_front.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_8">
+        <pose>0.7732313275337219 2.1364539861679077e-05 4.348468065261841 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_mast.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_9">
+        <pose>0.8775510191917419 0.4000000059604645 3.043854236602783 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_left_rear.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_10">
+        <pose>0.8775510191917419 -0.4000000059604645 3.043854236602783 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_right_rear.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_11">
+        <pose>1.899999976158142 0.9200000166893005 2.3838541507720947 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_roof_left_front.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_12">
+        <pose>1.899999976158142 -0.9200000166893005 2.3838541507720947 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_roof_right_front.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_13">
+        <pose>0.6200000047683716 0.9200000166893005 2.3838541507720947 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_roof_left_rear.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <visual name="assembly_14">
+        <pose>0.6200000047683716 -0.9200000166893005 2.3838541507720947 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>model://M10-Base/mesh/M10_lens_roof_right_rear.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+  </model>
+</sdf>
