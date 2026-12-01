@@ -136,6 +136,15 @@ private:
         intensity = (dB + 100.0f) / 100.0f;
       }
 
+      // The first range bin sits at the radar's minimum range and is dominated
+      // by own-ship/near-field returns (the M10 hull reaches this bin). The
+      // mast-to-base offset can then report it inside the motion gate's stop
+      // distance. Blank only this blind-edge bin; all farther bins are kept.
+      if (i == 0)
+      {
+        intensity = 0.0f;
+      }
+
       echo.echoes.push_back(intensity);
     }
 
