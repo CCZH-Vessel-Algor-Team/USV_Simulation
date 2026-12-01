@@ -184,11 +184,14 @@ def test_legacy_mode_still_hard_stops_on_expired_odometry(controller):
 
 
 @pytest.mark.parametrize('enabled', [False, True])
-def test_constructor_has_fixed_ready_topic_readonly_guard_and_no_fallback_bypass(monkeypatch, enabled):
+@pytest.mark.parametrize('managed', [False, True])
+def test_constructor_has_fixed_ready_topic_readonly_guard_and_no_fallback_bypass(monkeypatch, enabled, managed):
     params = {}
 
     def declare(name, default, **kwargs):
         value = enabled if name == 'require_navigation_ready' else default
+        if name == 'managed_output':
+            value = managed
         if name == 'namespace':
             value = 'boat'
         params[name] = SimpleNamespace(
@@ -212,7 +215,13 @@ def test_constructor_has_fixed_ready_topic_readonly_guard_and_no_fallback_bypass
                        if call.args[0] == 'require_navigation_ready')
     assert declaration.args[1] is False and declaration.kwargs['descriptor'].read_only
     topics = [call.args[1] for call in subscriptions.call_args_list if call.args[0] == Twist]
-    assert topics == (['/boat/control/cmd_vel'] if enabled else ['/boat/cmd_vel', '/cmd_vel'])
+    assert topics == ([] if managed else
+                      ['/boat/control/cmd_vel'] if enabled else ['/boat/cmd_vel', '/cmd_vel'])
+    if managed:
+        from usv_interfaces.msg import ActuatorCommand
+        assert node.cmd_sub.msg == ActuatorCommand
+        assert node.cmd_sub.topic == '/boat/control/actuator_command'
+        assert node.cmd_sub_fallback is None
     if enabled:
         assert node.cmd_sub_fallback is None
         assert node.ready_sub.topic == '/boat/navigation/ready'
@@ -289,3 +298,67 @@ def test_coordinated_steering_rejects_invalid_configuration(controller):
     node.control_loop()
     assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
     assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
+def test_managed_neutral_bypasses_pid_even_while_drifting(controller):
+    from usv_interfaces.msg import ActuatorCommand
+    node, clock = controller
+    accumulate_pid_memory(node, clock)
+    node._managed_output = True
+    node._managed_boot, node._managed_sequence = None, -1
+    node.actual_v, node.actual_w = 2.0, .5
+    msg = ActuatorCommand()
+    msg.header.stamp.sec = int(clock.ros)
+    msg.header.stamp.nanosec = round((clock.ros - int(clock.ros)) * 1e9)
+    msg.boot_id, msg.sequence, msg.intent = 'gate', 1, msg.NEUTRAL
+    msg.valid_for.nanosec = 200000000
+    node.managed_callback(msg)
+    node.control_loop()
+    assert_hard_zero(node)
+
+
+def test_managed_command_expiry_drops_old_thrust(controller):
+    from usv_interfaces.msg import ActuatorCommand
+    node, clock = controller
+    accumulate_pid_memory(node, clock)
+    node._managed_output = True
+    node._managed_boot, node._managed_sequence = None, -1
+    msg = ActuatorCommand()
+    msg.boot_id, msg.sequence, msg.intent = 'gate', 1, msg.VELOCITY_CONTROL
+    msg.valid_for.nanosec = 200000000
+    msg.velocity.linear.x = 1.
+    msg.header.stamp.sec = int(clock.ros)
+    msg.header.stamp.nanosec = round((clock.ros - int(clock.ros)) * 1e9)
+    node.managed_callback(msg)
+    clock.steady += .25  # Shorter than the generic 0.3 s heartbeat timeout.
+    node.odom_callback(Odometry())
+    node.control_loop()
+    assert_hard_zero(node)
+
+
+@pytest.mark.parametrize('failure', ['false', 'stale'])
+def test_managed_output_cannot_bypass_live_localization_readiness(controller, failure):
+    from usv_interfaces.msg import ActuatorCommand
+    node, clock = controller
+    accumulate_pid_memory(node, clock)
+    node._managed_output = True
+    node._managed_boot, node._managed_sequence = None, -1
+    msg = ActuatorCommand()
+    msg.boot_id, msg.sequence, msg.intent = 'gate', 1, msg.VELOCITY_CONTROL
+    msg.valid_for.nanosec = 200000000
+    msg.velocity.linear.x = 1.0
+    if failure == 'stale':
+        clock.steady += 1.6
+    else:
+        node._navigation_ready = False
+    msg.header.stamp.sec = int(clock.ros)
+    msg.header.stamp.nanosec = round((clock.ros - int(clock.ros)) * 1e9)
+    node.managed_callback(msg)
+    node.odom_callback(Odometry())
+    node.control_loop()
+    assert_hard_zero(node)
+    node.ready_callback(Bool(data=True))
+    node.control_loop()
+    assert_hard_zero(node)  # Recovery alone never replays a previous managed command.
+    msg.sequence += 1
+    node.managed_callback(msg)
+    node.control_loop()
+    assert node._cmd_active and node._v_pid.integral > 0.0
