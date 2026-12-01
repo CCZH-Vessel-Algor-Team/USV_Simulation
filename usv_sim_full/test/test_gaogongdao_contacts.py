@@ -35,10 +35,12 @@ def test_actual_world_loads_contacts_and_leaves_visual_meshes_untouched():
     link = ET.parse(CHART/'gaogongdao_harbor.sdf').find('model/link')
     assert link.findtext("collision[@name='riprap_band_contact']/geometry/mesh/uri") == CONTACTS['riprap']['mesh']
     assert CONTACTS['counts'] == {
-        'stones_in_band': 399, 'riprap_closed_shells': 3, 'moored_boat': 14,
-        'pontoon_main': 3, 'pontoon_finger': 9, 'added_collision_objects': 27,
-        'total_harbor_collision_objects': 42}
-    assert len(link.findall('collision')) == 42 and len(link.findall('visual')) == 11
+        'stones_in_band': 399, 'riprap_closed_shells': 3, 'moored_boat': 4,
+        'pontoon_main': 3, 'pontoon_finger': 9, 'gangway': 3,
+        'added_collision_objects': 18, 'total_harbor_collision_objects': 33}
+    assert len(link.findall('collision')) == 33 and len(link.findall('visual')) == 11
+    assert link.findtext("collision[@name='gangways_contact']/geometry/mesh/uri") == (
+        CONTACTS['mooring_layout']['gangway_contact_mesh'])
     for name, digest in CONTACTS['visual_meshes_sha256'].items():
         assert HARBOR.sha256(CHART/'meshes'/name) == digest
     for spec in CONTACTS['boxes']:
@@ -117,9 +119,9 @@ def test_middle_berths_are_4_06_m_wide_and_6_m_deep():
         assert lengths[name] == pytest.approx(7.616, abs=.001)
 
 
-def test_all_fourteen_hulls_get_one_local_oriented_contact_box_each():
+def test_all_four_hulls_get_one_local_oriented_contact_box_each():
     boats = [s for s in CONTACTS['boxes'] if s['family'] == 'moored_boat']
-    assert len(boats) == 14
+    assert len(boats) == 4
     for color in ('blue', 'red'):
         points = GENERATOR.components(CHART/'meshes'/f'gaogongdao_styled_{color}.obj', HARBOR.read_obj)
         fitted = [s for s in boats if f'_{color}_' in s['name']]

@@ -30,13 +30,15 @@ inline double MastVelocity(double position, double target, double speed,
 // Effort servo tracks bounded velocity and holds against mast gravity at rest.
 // Integral is retained at a stationary target (unlike a zero-torque dead band).
 inline double MastEffort(double desiredVelocity, double actualVelocity,
-  double dt, double &integral)
+  double dt, double &integral, double effortLimit = 100.0, double feedForward = 0.0)
 {
-  if (dt <= 0.0 || !std::isfinite(dt) || !std::isfinite(actualVelocity))
+  if (dt <= 0.0 || !std::isfinite(dt) || !std::isfinite(actualVelocity) ||
+    !std::isfinite(effortLimit) || effortLimit <= 0.0 || !std::isfinite(feedForward))
     return 0.0;
   const double error = desiredVelocity - actualVelocity;
-  integral = std::clamp(integral + 80.0 * error * dt, -100.0, 100.0);
-  return std::clamp(40.0 * error + integral, -100.0, 100.0);
+  const double gainScale = effortLimit / 100.0;
+  integral = std::clamp(integral + 80.0 * gainScale * error * dt, -effortLimit, effortLimit);
+  return std::clamp(40.0 * gainScale * error + integral + feedForward, -effortLimit, effortLimit);
 }
 }  // namespace usv_vessel_devices
 #endif

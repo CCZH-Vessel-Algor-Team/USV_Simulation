@@ -1,0 +1,294 @@
+<?xml version="1.0"?>
+<!--
+  M10 10.32 米无人艇模型（不含电池/无 VRX 平台连接）。
+
+  用途：由 session_manager 编译为 Gazebo 船体；M5 的 wamv_no_battery 保持不变。
+  坐标：base_link 原点在设计水线、船中、纵中线；+X 船艏，+Y 左舷，+Z 上。
+  外观：M10_body.dae + 独立桅杆、发动机、螺旋桨和灯罩 DAE。
+  尺度：船壳 10.32 × 2.86 m，型深 1.58 m，满载吃水 0.60 m。
+  碰撞、质量、惯量、浮力点、推进器和传感器由本文件及 CCS 配置显式给出，
+  不能只替换外观网格。
+
+  维护约定：
+  - 新增物理参数先在本文件给出保守默认值，再在 ccs_config_m10.yaml 覆写。
+  - 碰撞体保持少量凸 box，避免直接用高面数外观网格做碰撞。
+  - 修改 mesh 比例时同步更新 M10-Base/README.md 与 M10_export_info.json。
+-->
+<robot xmlns:xacro="http://ros.org/wiki/xacro" name="$(arg name)">
+
+  <!-- ===== 配置入口：session_manager 会传入其中一部分 ===== -->
+  <xacro:arg name="name" default="M10"/>
+  <xacro:arg name="namespace" default="m10"/>
+
+  <!-- 质量与惯量（kg, kg*m^2）；按 0.60 m 吃水几何排水量估算。 -->
+  <xacro:arg name="mass" default="6530.51558"/>
+  <xacro:arg name="ixx" default="5853.5"/>
+  <xacro:arg name="iyy" default="43034.8"/>
+  <xacro:arg name="izz" default="48868.3"/>
+
+  <!-- 外观网格；由 CCS 配置覆盖为 M10_body.dae。 -->
+  <xacro:arg name="visual_mesh"
+             default="package://usv_sim_full/description/models/M10-Base/mesh/M10_body.dae"/>
+
+  <!-- 浮力：Surface 插件的等效单体船长/半径与设计吃水。 -->
+  <xacro:arg name="hull_length" default="9.804"/>
+  <xacro:arg name="hull_radius" default="1.172173403"/>
+  <xacro:arg name="fluid_level" default="0.0"/>
+
+
+  <!-- 由 CAD 排水量、水线面积和惯性矩拟合，所有值可在 CCS 覆盖。 -->
+  <xacro:arg name="cog_x" default="-1.1972461"/>
+  <xacro:arg name="cog_z" default="0.4961706"/>
+  <xacro:arg name="fluid_density" default="1025.0"/>
+  <xacro:arg name="buoyancy_center_x" default="-1.212296"/>
+  <xacro:arg name="buoyancy_half_length" default="2.358389"/>
+  <xacro:arg name="buoyancy_half_beam" default="0.731028"/>
+  <xacro:arg name="buoyancy_point_z" default="-0.489678768"/>
+
+  <!-- 水动力系数；符号与 M5 一致，由插件内部转为 SNAME 定义。 -->
+  <xacro:arg name="xDotU" default="0.0"/>
+  <xacro:arg name="yDotV" default="0.0"/>
+  <xacro:arg name="nDotR" default="0.0"/>
+  <xacro:arg name="xU" default="350.0"/>
+  <xacro:arg name="xUU" default="420.0"/>
+  <xacro:arg name="yV" default="1600.0"/>
+  <xacro:arg name="yVV" default="2400.0"/>
+  <xacro:arg name="zW" default="12000.0"/>
+  <xacro:arg name="kP" default="9000.0"/>
+  <xacro:arg name="kPP" default="5000.0"/>
+  <xacro:arg name="mQ" default="35000.0"/>
+  <xacro:arg name="mQQ" default="18000.0"/>
+  <xacro:arg name="nR" default="8000.0"/>
+  <xacro:arg name="nRR" default="18000.0"/>
+
+  <!-- 推进器：双艉挂机，位置相对 base_link。 -->
+  <xacro:arg name="thruster_config" default="CUSTOM"/>
+  <xacro:arg name="thruster_pos_x" default="-4.945257959812494"/>
+  <xacro:arg name="thruster_pos_y_left" default="0.6202656280583687"/>
+  <xacro:arg name="thruster_pos_y_right" default="-0.6202656280583687"/>
+  <xacro:arg name="thruster_pos_z" default="0.45102039798251525"/>
+
+  <!-- 可选外设/附件；M10 使用自身 CAD 几何并沿用 M5 的设备协议。 -->
+  <xacro:arg name="vessel_devices_enabled" default="false"/>
+  <xacro:arg name="vessel_devices_config" default=""/>
+  <xacro:arg name="has_extra_sensors" default="false"/>
+  <xacro:arg name="extra_sensors" default=""/>
+  <xacro:arg name="ground_truth_enabled" default="true"/>
+  <xacro:arg name="enable_detachable_joint" default="false"/>
+
+  <xacro:property name="namespace" value="$(arg namespace)" scope="global"/>
+
+  <!-- ===== 船体 ===== -->
+  <link name="${namespace}/base_link">
+    <visual name="M10_body_visual">
+      <geometry>
+        <mesh filename="$(arg visual_mesh)"/>
+      </geometry>
+    </visual>
+
+    <!-- 碰撞体：沿船体分成 4 段 + 驾驶舱，避免使用外观网格做碰撞。
+         水面以上也保留碰撞，便于靠泊和碰撞检测。 -->
+    <collision name="hull_main">
+      <origin xyz="-1.55 0 0.25" rpy="0 0 0"/>
+      <geometry>
+        <box size="6.20 2.65 1.60"/>
+      </geometry>
+    </collision>
+    <!-- Open motor wells: keel below the sill and three narrow aft strips. -->
+    <collision name="transom_keel"><origin xyz="-4.9 0 -0.28"/><geometry><box size="0.5 2.4 0.55"/></geometry></collision>
+    <collision name="transom_center"><origin xyz="-4.9 0 0.45"/><geometry><box size="0.5 0.58 0.9"/></geometry></collision>
+    <collision name="transom_port"><origin xyz="-4.9 1.12 0.45"/><geometry><box size="0.5 0.34 0.9"/></geometry></collision>
+    <collision name="transom_starboard"><origin xyz="-4.9 -1.12 0.45"/><geometry><box size="0.5 0.34 0.9"/></geometry></collision>
+    <collision name="hull_mid">
+      <origin xyz="2.30 0 0.26" rpy="0 0 0"/>
+      <geometry>
+        <box size="1.80 2.10 1.50"/>
+      </geometry>
+    </collision>
+    <collision name="hull_fore">
+      <origin xyz="3.70 0 0.28" rpy="0 0 0"/>
+      <geometry>
+        <box size="1.20 1.25 1.10"/>
+      </geometry>
+    </collision>
+    <collision name="hull_bow">
+      <origin xyz="4.85 0 0.65" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.65 0.45 0.70"/>
+      </geometry>
+    </collision>
+    <collision name="cabin">
+      <origin xyz="1.40 0 1.70" rpy="0 0 0"/>
+      <geometry>
+        <box size="2.40 1.95 1.40"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="${namespace}/base_footprint_joint" type="fixed">
+    <parent link="${namespace}/base_link"/>
+    <child link="${namespace}/base_footprint"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <link name="${namespace}/base_footprint">
+    <inertial>
+      <mass value="$(arg mass)"/>
+      <!-- 总船重心暂定水线上 0.50 m；主刚体补偿推进器/传感器的独立质量。 -->
+      <origin xyz="$(arg cog_x) 0 $(arg cog_z)" rpy="0 0 0"/>
+      <inertia ixx="$(arg ixx)" ixy="0" ixz="0"
+               iyy="$(arg iyy)" iyz="0" izz="$(arg izz)"/>
+    </inertial>
+  </link>
+
+  <gazebo>
+    <enable_wind>true</enable_wind>
+  </gazebo>
+
+  <!-- ===== 推进器 ===== -->
+  <!-- M10 独立 CAD 部件挂在真实推进/起翘关节上，不烘焙在船体网格内。 -->
+  <xacro:include filename="$(find usv_sim_full)/description/urdf/m10_devices.xacro"/>
+  <xacro:property name="m10_cfg" value="${xacro.load_yaml('$(arg vessel_devices_config)') if '$(arg vessel_devices_enabled)' == 'true' else dict()}"/>
+  <xacro:property name="m10_tilt_enabled" value="${m10_cfg.get('thruster_tilt_enabled', False)}"/>
+  <xacro:m10_engine side="left" cfg="${m10_cfg}" tilt_enabled="${m10_tilt_enabled}"/>
+  <xacro:m10_engine side="right" cfg="${m10_cfg}" tilt_enabled="${m10_tilt_enabled}"/>
+  <xacro:if value="${m10_tilt_enabled}">
+    <xacro:tilting_thruster_dynamics ns="${namespace}" side="left"/>
+    <xacro:tilting_thruster_dynamics ns="${namespace}" side="right"/>
+    <xacro:thruster_tilt_control ns="${namespace}" cfg="${m10_cfg}" propeller_diameter="0.26"/>
+  </xacro:if>
+  <xacro:unless value="${m10_tilt_enabled}">
+    <xacro:include filename="$(find wamv_gazebo)/urdf/thruster_layouts/wamv_gazebo_thruster_config.xacro"/>
+    <xacro:wamv_gazebo_thruster_config name="left"/><xacro:wamv_gazebo_thruster_config name="right"/>
+  </xacro:unless>
+
+  <!-- ===== 状态发布 ===== -->
+  <gazebo>
+    <plugin filename="libgz-sim-pose-publisher-system.so"
+            name="gz::sim::systems::PosePublisher">
+      <publish_link_pose>false</publish_link_pose>
+      <publish_sensor_pose>true</publish_sensor_pose>
+      <publish_collision_pose>false</publish_collision_pose>
+      <publish_visual_pose>false</publish_visual_pose>
+      <publish_nested_model_pose>false</publish_nested_model_pose>
+      <publish_model_pose>false</publish_model_pose>
+      <use_pose_vector_msg>true</use_pose_vector_msg>
+      <static_publisher>false</static_publisher>
+      <static_update_frequency>1</static_update_frequency>
+    </plugin>
+
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+    </plugin>
+  </gazebo>
+
+  <!-- Native Hydrodynamics applies wrench at its link origin. Preserve a
+       separate COM frame to avoid a spurious yaw moment from lateral drag. -->
+  <link name="${namespace}/hydrodynamics_link">
+    <inertial><mass value="0.1"/><inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/></inertial>
+  </link>
+  <joint name="${namespace}/hydrodynamics_joint" type="fixed">
+    <parent link="${namespace}/base_link"/><child link="${namespace}/hydrodynamics_link"/>
+    <origin xyz="$(arg cog_x) 0 $(arg cog_z)"/>
+  </joint>
+  <gazebo reference="${namespace}/hydrodynamics_joint"><preserveFixedJoint>true</preserveFixedJoint></gazebo>
+
+  <!-- 真值里程计：localization/gazebo 和 nav2 依赖 /model/<name>/odometry。
+       宏内部自带 <gazebo>，必须放在上面的 gazebo 块之外，避免嵌套。 -->
+  <xacro:if value="$(arg ground_truth_enabled)">
+    <xacro:include filename="$(find wamv_gazebo)/urdf/components/wamv_p3d.xacro"/>
+    <xacro:wamv_p3d name="ground_truth_odometry"/>
+  </xacro:if>
+
+  <!-- ===== 浮力与波浪 ===== -->
+  <gazebo>
+    <!-- 单体船四点积分：拟合 CAD 排水体积、LCB、水线面积和横/纵稳性。
+         采样点深度是等效圆缺浸深，不是实际 0.60 m 吃水。 -->
+    <plugin filename="libSurface.so" name="vrx::Surface">
+      <link_name>$(arg namespace)/base_link</link_name>
+      <points_relative_to_link_origin>true</points_relative_to_link_origin>
+      <hull_length>$(arg hull_length)</hull_length>
+      <hull_radius>$(arg hull_radius)</hull_radius>
+      <fluid_level>$(arg fluid_level)</fluid_level>
+      <fluid_density>$(arg fluid_density)</fluid_density>
+      <points>
+        <point>${float('$(arg buoyancy_center_x)')+float('$(arg buoyancy_half_length)')} $(arg buoyancy_half_beam) $(arg buoyancy_point_z)</point>
+        <point>${float('$(arg buoyancy_center_x)')-float('$(arg buoyancy_half_length)')} $(arg buoyancy_half_beam) $(arg buoyancy_point_z)</point>
+        <point>${float('$(arg buoyancy_center_x)')+float('$(arg buoyancy_half_length)')} ${-float('$(arg buoyancy_half_beam)')} $(arg buoyancy_point_z)</point>
+        <point>${float('$(arg buoyancy_center_x)')-float('$(arg buoyancy_half_length)')} ${-float('$(arg buoyancy_half_beam)')} $(arg buoyancy_point_z)</point>
+      </points>
+      <wavefield>
+        <topic>/vrx/wavefield/parameters</topic>
+        <wave>
+          <model>PMS</model>
+          <period>5.0</period>
+          <direction>0.0</direction>
+          <gain>0.3</gain>
+          <steepness>0.0</steepness>
+        </wave>
+      </wavefield>
+    </plugin>
+
+    <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
+      <link_name>$(arg namespace)/hydrodynamics_link</link_name>
+      <xDotU>${-float('$(arg xDotU)')}</xDotU>
+      <yDotV>${-float('$(arg yDotV)')}</yDotV>
+      <nDotR>${-float('$(arg nDotR)')}</nDotR>
+      <xU>${-float('$(arg xU)')}</xU>
+      <xUabsU>${-float('$(arg xUU)')}</xUabsU>
+      <yV>${-float('$(arg yV)')}</yV>
+      <yVabsV>${-float('$(arg yVV)')}</yVabsV>
+      <zW>${-float('$(arg zW)')}</zW>
+      <kP>${-float('$(arg kP)')}</kP>
+      <kPabsP>${-float('$(arg kPP)')}</kPabsP>
+      <mQ>${-float('$(arg mQ)')}</mQ>
+      <mQabsQ>${-float('$(arg mQQ)')}</mQabsQ>
+      <nR>${-float('$(arg nR)')}</nR>
+      <nRabsR>${-float('$(arg nRR)')}</nRabsR>
+      <disable_added_mass>true</disable_added_mass>
+      <disable_coriolis>true</disable_coriolis>
+      <default_current>0 0 0</default_current>
+    </plugin>
+
+    <plugin filename="libUSVWind.so" name="vrx::USVWind">
+      <wind_obj>
+        <name>$(arg namespace)</name>
+        <link_name>$(arg namespace)/base_link</link_name>
+        <coeff_vector>0.5 0.5 0.33</coeff_vector>
+      </wind_obj>
+      <wind_direction>0</wind_direction>
+      <wind_mean_velocity>0.0</wind_mean_velocity>
+      <var_wind_gain_constants>0</var_wind_gain_constants>
+      <var_wind_time_constants>2</var_wind_time_constants>
+      <random_seed>10</random_seed>
+      <update_rate>10</update_rate>
+      <topic_wind_velocity_cmd>/vrx/wind/velocity_cmd</topic_wind_velocity_cmd>
+      <topic_wind_speed>/vrx/debug/wind/speed</topic_wind_speed>
+      <topic_wind_direction>/vrx/debug/wind/direction</topic_wind_direction>
+    </plugin>
+  </gazebo>
+
+  <!-- ===== 传感器与可选附件 ===== -->
+  <xacro:if value="$(arg has_extra_sensors)">
+    <xacro:include filename="$(arg extra_sensors)"/>
+  </xacro:if>
+
+  <xacro:if value="$(arg vessel_devices_enabled)">
+    <!-- Same mast_joint and device command/state protocol as the 5 m boat. -->
+    <xacro:m10_vessel_devices ns="$(arg namespace)" cfg="${m10_cfg}"/>
+  </xacro:if>
+
+  <!-- ===== 可选：VRX 平台锁定（M10 默认不连接 platform） ===== -->
+  <xacro:if value="$(arg enable_detachable_joint)">
+    <gazebo>
+      <plugin filename="gz-sim-detachable-joint-system" name="gz::sim::systems::DetachableJoint">
+        <parent_link>$(arg namespace)/base_link</parent_link>
+        <child_model>platform</child_model>
+        <child_link>dummy_upper</child_link>
+        <topic>/vrx/release</topic>
+        <suppress_child_warning>true</suppress_child_warning>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+
+</robot>

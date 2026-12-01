@@ -29,6 +29,25 @@ ros2 launch usv_sim_full main.launch.py config_path:=/path/to/full_config.yaml
 
 主配置文件为 `config/full_config.yaml`。
 
+## M10 10.32 米船模型
+
+`description/models/M10-Base/` 根据 `M10总体加工文件（含内饰）.3dm`，使用 Blender
+按船长 10.32 m、船宽 2.86 m、型深 1.58 m、满载船壳吃水 0.60 m 重新装配。
+驾驶舱和前甲板连续，传感器有实体支架，救生圈固定于后部两舷。
+
+- 全部分件约 6.75 万三角面、8.54 MB DAE；船体、原 CAD 桅杆、左右发动机、螺旋桨和灯罩分别导出。
+- `M10_lowpoly.blend` 是可编辑源文件；推进器随转向/起翘关节运动，雷达随桅杆倒伏。
+- 保留 `usv_voice_control` 命令与状态接口：9 灯、倒桅和左右独立/同时起翘；调试台端口 8766，仿真默认关闭真实串口。
+- 总/净吨位 8/2 只作为登记信息，质量按 0.60 m 吃水排水体积估计约 6.58 t；重心、惯量、阻尼仍需实船校准。
+
+```bash
+ros2 launch usv_bringup system.launch.py \
+  system_config_file:=<工作空间>/src/usv_bringup/config/system/system_sim_m10.yaml
+```
+
+安装、物理参数、CAD 重建命令和验证边界见
+[M10 模型说明](description/models/M10-Base/README.md)。M5 默认参数保留原值。
+
 ### CCS 水面与波浪增益
 
 `ccs_open_water_crop` 在出生点和附近水域加密水面网格，远海仍用粗网格，
@@ -294,3 +313,9 @@ barrier 第三段 8m、lateral margin 0.3m（第一段 5.3m）。`heading_smooth
 ## 本船历史航迹
 
 仿真主入口默认启动独立 `history_path` 节点，在 RViz 显示限时连续航迹；新规划任务自动清空上一段。保留时长可在 `env_panel/HistoryPathSettings` 设置面板中调整，面板默认不自动打开，需要时通过 `Panels → Add New Panel` 添加；默认值位于 `config/history_path.yaml`。文件位置、原理和修改方法见[历史航迹显示说明](docs/HISTORY_PATH.md)。
+
+三轴云台摄像头的模型、数据链路和 ROS 接口见 [云台相机说明](docs/gimbal_camera.md)。
+
+### M10 三轴云台
+
+M10 已启用远端 develop 的 `payload_gimbal` 模型及 ROS 控制接口，保留原三路固定相机。安装支架和低面数网格仅供 M10 使用；详见 [云台说明](docs/gimbal_camera.md)。`usv_nav` 中此前新增的航向控制改动已撤回，原插件已重新构建。

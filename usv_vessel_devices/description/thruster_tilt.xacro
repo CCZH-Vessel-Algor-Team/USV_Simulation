@@ -37,7 +37,7 @@
     </gazebo>
   </xacro:macro>
 
-  <xacro:macro name="thruster_tilt_control" params="ns cfg">
+  <xacro:macro name="thruster_tilt_control" params="ns cfg propeller_diameter:=0.2">
     <gazebo>
       <plugin filename="libThrusterTilt.so" name="usv_vessel_devices::ThrusterTilt">
         <namespace>${ns}</namespace>
@@ -46,7 +46,7 @@
       <tolerance>${cfg['thruster_tilt_tolerance']}</tolerance>
       <effort>${cfg['thruster_tilt_effort']}</effort>
       <fluid_level>$(arg fluid_level)</fluid_level>
-      <propeller_diameter>0.2</propeller_diameter>
+      <propeller_diameter>${propeller_diameter}</propeller_diameter>
       <wavefield>
         <topic>/vrx/wavefield/parameters</topic>
         <wave><model>PMS</model><period>5.0</period><direction>0.0</direction>

@@ -74,6 +74,7 @@ setup(
             'storm_field_manager_node = usv_sim_full.scripts.storm_field_manager_node:main',
             'dynamic_buoy_manager_node = usv_sim_full.scripts.dynamic_buoy_manager_node:main',
             'tracked_ship_list_merger = usv_sim_full.scripts.tracked_ship_list_merger:main',
+            'gimbal_controller = usv_sim_full.scripts.gimbal_controller:main',
         ],
     },
 )

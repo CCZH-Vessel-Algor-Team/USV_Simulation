@@ -128,6 +128,7 @@
       <static_update_frequency>1</static_update_frequency>
     </plugin>
 
+    <!-- Dynamic payload frames require Gazebo joint state feedback. -->
     <plugin
       filename="gz-sim-joint-state-publisher-system"
       name="gz::sim::systems::JointStatePublisher">

@@ -17,6 +17,9 @@
 #include <gz/plugin/Register.hh>
 #include <gz/sim/Conversions.hh>
 #include <gz/sim/Joint.hh>
+#include <gz/sim/Util.hh>
+#include <gz/sim/components/Gravity.hh>
+#include <gz/sim/components/Inertial.hh>
 #include <gz/sim/Model.hh>
 #include <gz/sim/System.hh>
 #include <gz/sim/components/Material.hh>
@@ -77,9 +80,12 @@ public:
       upper_ = sdf->Get<double>("mast_max_angle");
       speed_ = sdf->Get<double>("mast_speed");
       tolerance_ = sdf->Get<double>("mast_tolerance");
+      effortLimit_ = sdf->Get<double>("mast_effort", 100.0).first;
+      gravityCompensation_ = sdf->Get<bool>("mast_gravity_compensation", false).first;
       if (!std::isfinite(upper_) || upper_ <= 0.0 || upper_ > M_PI ||
         !std::isfinite(speed_) || speed_ <= 0.0 ||
-        !std::isfinite(tolerance_) || tolerance_ <= 0.0 || tolerance_ >= upper_)
+        !std::isfinite(tolerance_) || tolerance_ <= 0.0 || tolerance_ >= upper_ ||
+        !std::isfinite(effortLimit_) || effortLimit_ <= 0.0)
         throw std::invalid_argument("invalid mast limits, speed or tolerance");
 
       auto config = sdf->Clone();
@@ -228,8 +234,27 @@ public:
       const double dt = std::chrono::duration<double>(info.dt).count();
       const double velocity = position && !position->empty() ?
         MastVelocity(position->front(), target_, speed_, tolerance_, dt) : 0.0;
+      double feedForward = 0.0;
+      if (gravityCompensation_)
+      {
+        // The child-link origin is the hinge; use the actual merged inertial
+        // pose so changing the CAD mast or rigid sensor payload updates gravity.
+        const auto childName = joint.ChildLinkName(ecm);
+        const auto axes = joint.Axis(ecm);
+        const auto child = childName ? model_.LinkByName(ecm, *childName) : gz::sim::kNullEntity;
+        const auto inertia = ecm.Component<gz::sim::components::Inertial>(child);
+        const auto gravity = ecm.Component<gz::sim::components::Gravity>(gz::sim::worldEntity(ecm));
+        if (inertia && gravity && axes && !axes->empty())
+        {
+          const auto hinge = gz::sim::worldPose(child, ecm);
+          const auto offset = hinge.Rot().RotateVector(inertia->Data().Pose().Pos());
+          const auto weight = gravity->Data() * inertia->Data().MassMatrix().Mass();
+          const auto axis = hinge.Rot().RotateVector(axes->front().Xyz()).Normalized();
+          feedForward = -offset.Cross(weight).Dot(axis);
+        }
+      }
       const double effort = actualVelocity && !actualVelocity->empty() ?
-        MastEffort(velocity, actualVelocity->front(), dt, integral_) : 0.0;
+        MastEffort(velocity, actualVelocity->front(), dt, integral_, effortLimit_, feedForward) : 0.0;
       joint.SetForce(ecm, {effort});
     }
   }
@@ -294,7 +319,8 @@ private:
   gz::sim::Entity joint_{gz::sim::kNullEntity};
   std::string ns_, jointName_;
   double upper_{M_PI / 2}, speed_{0.3}, tolerance_{0.005}, target_{0.0};
-  double integral_{0.0};
+  double integral_{0.0}, effortLimit_{100.0};
+  bool gravityCompensation_{false};
   double position_{std::numeric_limits<double>::quiet_NaN()};
   int64_t simNanos_{0};
   bool configured_{false}, ready_{false}, moving_{false};

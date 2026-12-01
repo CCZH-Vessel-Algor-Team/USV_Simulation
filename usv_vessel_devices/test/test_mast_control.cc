@@ -35,3 +35,12 @@ TEST(MastControl, EffortCanRaiseMastAndHoldAgainstGravity)
   EXPECT_LE(std::abs(usv_vessel_devices::MastEffort(100, -100, 1, integral)), 100.0);
   EXPECT_LE(std::abs(integral), 100.0);
 }
+
+TEST(MastControl, HeavyMastUsesItsOwnEffortLimitAndGravityCompensation)
+{
+  double integral = 0.0;
+  // A 25 kg mast at a 1 m arm needs about 245 Nm simply to hold horizontal.
+  EXPECT_DOUBLE_EQ(usv_vessel_devices::MastEffort(0, 0, .001, integral, 1000, -245.25), -245.25);
+  EXPECT_LT(usv_vessel_devices::MastEffort(-.3, 0, .001, integral, 1000, -245.25), -300.0);
+  EXPECT_LE(std::abs(usv_vessel_devices::MastEffort(-100, 100, 1, integral, 1000, -245.25)), 1000.0);
+}

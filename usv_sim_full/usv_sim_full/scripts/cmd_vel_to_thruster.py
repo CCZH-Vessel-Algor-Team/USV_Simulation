@@ -105,12 +105,21 @@ class CmdVelToThruster(Node):
 
         self.declare_parameter('control_rate', 20.0)
         self.declare_parameter('max_thrust', 1000.0)
+        # Negative means retain the legacy symmetric limit.
+        self.declare_parameter('max_reverse_thrust', -1.0)
+        for name in ('surge_linear_drag', 'surge_quadratic_drag', 'yaw_linear_drag', 'yaw_quadratic_drag'):
+            self.declare_parameter(name, 0.0)
+        self.declare_parameter('thruster_half_separation', 0.5)
         self.declare_parameter('v_kp', 2000.0)
         self.declare_parameter('v_ki', 60.0)
         self.declare_parameter('v_kd', 0.0)
         self.declare_parameter('w_kp', 5000.0)
         self.declare_parameter('w_ki', 40.0)
         self.declare_parameter('w_kd', 0.0)
+        # Optional coordinated outboard steering. Zero gain keeps legacy behaviour.
+        self.declare_parameter('steering_gain', 0.0)
+        self.declare_parameter('steering_max_angle', 0.35)
+        self.declare_parameter('steering_min_forward_speed', 0.3)
         self.declare_parameter('odom_timeout', 0.5)
         self.declare_parameter('cmd_timeout', 1.0)
         self.declare_parameter('thrust_rate_limit', 0.0)
@@ -289,23 +298,33 @@ class CmdVelToThruster(Node):
             self._publish_zero_thrust()
             return
 
+        # Each motor supplies half the surge drag; yaw moment is 2*b*diff.
+        drag = lambda linear, quadratic, velocity: linear*velocity + quadratic*velocity*abs(velocity)
+        base += 0.5*drag(self.get_parameter('surge_linear_drag').value,
+                         self.get_parameter('surge_quadratic_drag').value, self.desired_v)
+        arm = self.get_parameter('thruster_half_separation').value
+        if arm > 0.0:
+            diff += drag(self.get_parameter('yaw_linear_drag').value,
+                         self.get_parameter('yaw_quadratic_drag').value, self.desired_w)/(2*arm)
+        reverse = self.get_parameter('max_reverse_thrust').value
+        min_t = -max_t if reverse < 0 else -min(reverse, max_t)
         left = base - diff
         right = base + diff
 
         if left > max_t:
             right -= (left - max_t)
             left = max_t
-        elif left < -max_t:
-            right -= (left + max_t)
-            left = -max_t
+        elif left < min_t:
+            right -= (left - min_t)
+            left = min_t
         if right > max_t:
             left -= (right - max_t)
             right = max_t
-        elif right < -max_t:
-            left -= (right + max_t)
-            right = -max_t
-        left = max(-max_t, min(max_t, left))
-        right = max(-max_t, min(max_t, right))
+        elif right < min_t:
+            left -= (right - min_t)
+            right = min_t
+        left = max(min_t, min(max_t, left))
+        right = max(min_t, min(max_t, right))
 
         rate_limit = self.get_parameter('thrust_rate_limit').value
         if rate_limit > 0.0:
@@ -319,7 +338,17 @@ class CmdVelToThruster(Node):
         self.left_pub.publish(lt_msg)
         self.right_pub.publish(rt_msg)
 
-        pos_msg = Float64(data=0.0)
+        gain = self.get_parameter('steering_gain').value
+        max_angle = self.get_parameter('steering_max_angle').value
+        min_speed = self.get_parameter('steering_min_forward_speed').value
+        steering = 0.0
+        if (all(math.isfinite(value) for value in (gain, max_angle, min_speed)) and
+                gain > 0.0 and 0.0 < max_angle <= math.pi / 2 and min_speed >= 0.0 and
+                self.desired_v > min_speed):
+            # Both outboards are aft of the centre of mass: negative deflection
+            # produces positive (port) yaw when thrust is forward.
+            steering = max(-max_angle, min(max_angle, -gain * self.desired_w))
+        pos_msg = Float64(data=steering)
         self.left_pos_pub.publish(pos_msg)
         self.right_pos_pub.publish(pos_msg)
 

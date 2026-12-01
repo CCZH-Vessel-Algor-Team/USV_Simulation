@@ -116,7 +116,8 @@ def _extrude(parts):
     return np.asarray(vertices), faces
 
 
-def build(output_dir, harbor_root, read_obj, write_collision_obj, source_stones, middle_berth=None):
+def build(output_dir, harbor_root, read_obj, write_collision_obj, source_stones,
+          middle_berth, mooring_layout):
     output_dir = Path(output_dir)
     folder = output_dir/'meshes'
     link = harbor_root.find('model/link')
@@ -150,8 +151,14 @@ def build(output_dir, harbor_root, read_obj, write_collision_obj, source_stones,
                 raise ValueError('Unexpected floating walkway: review its contact fit')
             boxes.append(spec)
     counts = Counter(spec['family'] for spec in boxes)
-    if counts != {'moored_boat': 14, 'pontoon_main': 3, 'pontoon_finger': 9}:
+    if counts != {'moored_boat': 4, 'pontoon_main': 3, 'pontoon_finger': 9}:
         raise ValueError(f'Unexpected harbor components: {counts}')
+    gangway_mesh = mooring_layout['gangway_contact_mesh']
+    path = output_dir/gangway_mesh
+    inputs[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    collision = ET.SubElement(link, 'collision', name='gangways_contact')
+    mesh = ET.SubElement(ET.SubElement(collision, 'geometry'), 'mesh')
+    ET.SubElement(mesh, 'uri').text = gangway_mesh
     for spec in boxes:
         collision = ET.SubElement(link, 'collision', name=spec['name'])
         ET.SubElement(collision, 'pose').text = ' '.join(f'{v:.9f}' for v in spec['pose_m_rad'])
@@ -164,7 +171,8 @@ def build(output_dir, harbor_root, read_obj, write_collision_obj, source_stones,
     report = {
         'harbor_pose_enu_m_rad': [-170, 270, 0, 0, 0, 0],
         'counts': {'stones_in_band': len(stone), 'riprap_closed_shells': len(parts),
-                   **counts, 'added_collision_objects': 1+len(boxes),
+                   **counts, 'gangway': len(mooring_layout['gangways']),
+                   'added_collision_objects': 2+len(boxes),
                    'total_harbor_collision_objects': len(names)},
         'riprap': {'mesh': 'meshes/'+RIPRAP_MESH, 'triangles': len(faces),
                    'sha256': hashlib.sha256((folder/RIPRAP_MESH).read_bytes()).hexdigest(),
@@ -174,8 +182,10 @@ def build(output_dir, harbor_root, read_obj, write_collision_obj, source_stones,
                                          for poly, top, count in parts]},
         'boxes': boxes, 'visual_meshes_sha256': inputs,
         'middle_berth': middle_berth,
-        'policy': 'Contact-only static geometry. No visuals, source harbor assets or navigation maps '
-                  'modified. Riprap is a conservative solid envelope, not individual rock contact. '
+        'mooring_layout': mooring_layout,
+        'policy': 'Static contacts follow the generated harbor visuals and graded gangways. '
+                  'No source harbor assets or navigation maps modified. Riprap is a conservative '
+                  'solid envelope, not individual rock contact. '
                   'Pontoons and moored decorative boats remain fixed, without buoyancy or motion.',
     }
     (output_dir/REPORT).write_text(json.dumps(report, indent=2)+'\n')

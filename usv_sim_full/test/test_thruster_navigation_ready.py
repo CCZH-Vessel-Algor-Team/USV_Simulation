@@ -41,7 +41,10 @@ def controller(monkeypatch):
     clock = SimpleNamespace(steady=100.0, ros=0.0)
     monkeypatch.setattr(thruster, 'monotonic', lambda: clock.steady)
     node.get_clock = lambda: SimpleNamespace(now=lambda: FakeTime(clock.ros))
-    params = dict(max_thrust=1000.0, v_kp=0.0, v_ki=200.0, v_kd=50.0,
+    params = dict(max_reverse_thrust=-1.0,surge_linear_drag=0.0,surge_quadratic_drag=0.0,
+                  yaw_linear_drag=0.0,yaw_quadratic_drag=0.0,thruster_half_separation=0.5,
+                  steering_gain=0.0, steering_max_angle=0.35, steering_min_forward_speed=0.3,
+                  max_thrust=1000.0, v_kp=0.0, v_ki=200.0, v_kd=50.0,
                   w_kp=0.0, w_ki=100.0, w_kd=20.0, cmd_timeout=0.5,
                   odom_timeout=0.5, thrust_rate_limit=2.0)
     node.get_parameter = lambda name: SimpleNamespace(value=params[name])
@@ -229,6 +232,72 @@ def test_constructor_has_fixed_ready_topic_readonly_guard_and_no_fallback_bypass
         assert node.ready_sub is None
 
 
+def test_m10_feedforward_balances_surge_drag_at_tracking_speed(controller):
+    node, clock = controller
+    old = node.get_parameter
+    params = dict(max_thrust=5000.0, max_reverse_thrust=1000.0,
+                  v_kp=0.0,v_ki=0.0,v_kd=0.0,w_kp=0.0,w_ki=0.0,w_kd=0.0,
+                  surge_linear_drag=350.0,surge_quadratic_drag=420.0,
+                  thrust_rate_limit=0.0)
+    node.get_parameter=lambda name:SimpleNamespace(value=params[name]) if name in params else old(name)
+    clock.ros=clock.steady=0.05
+    node.ready_callback(Bool(data=True))
+    odom=Odometry();odom.twist.twist.linear.x=3.0;node.odom_callback(odom)
+    node.cmd_callback(command(3.0,0.0));node.control_loop()
+    expected=(350*3+420*3**2)/2
+    assert node.left_pub.publish.call_args.args[0].data==pytest.approx(expected)
+    assert node.right_pub.publish.call_args.args[0].data==pytest.approx(expected)
+    node.cmd_callback(Twist());assert_hard_zero(node)
+
+
+def test_m10_allocation_honors_actual_reverse_thrust_limit(controller):
+    node,clock=controller
+    old=node.get_parameter
+    params=dict(max_thrust=5000.0,max_reverse_thrust=1000.0,w_kp=500000.0,
+                w_ki=0.0,w_kd=0.0,thrust_rate_limit=0.0)
+    node.get_parameter=lambda name:SimpleNamespace(value=params[name]) if name in params else old(name)
+    clock.ros=clock.steady=0.05;node.ready_callback(Bool(data=True));node.odom_callback(Odometry())
+    node.cmd_callback(command(0.0,0.2));node.control_loop()
+    assert node.left_pub.publish.call_args.args[0].data==-1000.0
+    assert node.right_pub.publish.call_args.args[0].data==5000.0
+
+
+def test_coordinated_steering_is_opt_in_and_centres_when_stopped(controller):
+    node, clock = controller
+    old = node.get_parameter
+    params = {'steering_gain': 1.0, 'steering_max_angle': 0.3}
+    node.get_parameter = lambda name: SimpleNamespace(value=params[name]) if name in params else old(name)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(1.0, 0.5))
+    node.control_loop()
+    assert node.left_pos_pub.publish.call_args.args[0].data == pytest.approx(-0.3)
+    assert node.right_pos_pub.publish.call_args.args[0].data == pytest.approx(-0.3)
+
+    clock.ros = clock.steady = 0.10
+    node.cmd_callback(command(0.0, 0.5))
+    node.control_loop()
+    assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
+
+    node.cmd_callback(Twist())
+    assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
+
+
+def test_coordinated_steering_rejects_invalid_configuration(controller):
+    node, clock = controller
+    old = node.get_parameter
+    params = {'steering_gain': float('nan')}
+    node.get_parameter = lambda name: SimpleNamespace(value=params[name]) if name in params else old(name)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(1.0, 0.5))
+    node.control_loop()
+    assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
 def test_managed_neutral_bypasses_pid_even_while_drifting(controller):
     from usv_interfaces.msg import ActuatorCommand
     node, clock = controller

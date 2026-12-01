@@ -256,14 +256,15 @@ def prepare(chart_dir=CHART, harbor_dir=HARBOR, output_dir=None):
     connection = connected.build(chart_dir, harbor_dir, output_dir, root, harbor_root,
                                  pose[:3], read_obj, write_subset)
     # Keep the legacy land report byte-identical (the navigation map records its
-    # hash). Berth metadata belongs to the contact report instead.
+    # hash). Berth/mooring metadata belongs to the contact report instead.
     middle_berth = connection.pop('middle_berth')
+    mooring_layout = connection.pop('mooring_layout')
     spec = importlib.util.spec_from_file_location('gaogongdao_collision_assets',
                                                 Path(__file__).with_name('gaogongdao_collision_assets.py'))
     contacts = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(contacts)
     contacts.build(output_dir, harbor_root, read_obj, write_collision_obj,
-                   connection['source_stones'], middle_berth)
+                   connection['source_stones'], middle_berth, mooring_layout)
     ET.indent(harbor_root, space='  ')
     ET.ElementTree(harbor_root).write(output_dir / HARBOR_VARIANT,
                                      encoding='utf-8', xml_declaration=True)
