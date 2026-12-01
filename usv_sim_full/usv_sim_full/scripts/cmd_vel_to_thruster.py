@@ -97,6 +97,10 @@ class CmdVelToThruster(Node):
         self.declare_parameter('w_kp', 5000.0)
         self.declare_parameter('w_ki', 40.0)
         self.declare_parameter('w_kd', 0.0)
+        # Optional coordinated outboard steering. Zero gain keeps legacy behaviour.
+        self.declare_parameter('steering_gain', 0.0)
+        self.declare_parameter('steering_max_angle', 0.35)
+        self.declare_parameter('steering_min_forward_speed', 0.3)
         self.declare_parameter('odom_timeout', 0.5)
         self.declare_parameter('cmd_timeout', 1.0)
         self.declare_parameter('thrust_rate_limit', 0.0)
@@ -274,7 +278,17 @@ class CmdVelToThruster(Node):
         self.left_pub.publish(lt_msg)
         self.right_pub.publish(rt_msg)
 
-        pos_msg = Float64(data=0.0)
+        gain = self.get_parameter('steering_gain').value
+        max_angle = self.get_parameter('steering_max_angle').value
+        min_speed = self.get_parameter('steering_min_forward_speed').value
+        steering = 0.0
+        if (all(math.isfinite(value) for value in (gain, max_angle, min_speed)) and
+                gain > 0.0 and 0.0 < max_angle <= math.pi / 2 and min_speed >= 0.0 and
+                self.desired_v > min_speed):
+            # Both outboards are aft of the centre of mass: negative deflection
+            # produces positive (port) yaw when thrust is forward.
+            steering = max(-max_angle, min(max_angle, -gain * self.desired_w))
+        pos_msg = Float64(data=steering)
         self.left_pos_pub.publish(pos_msg)
         self.right_pos_pub.publish(pos_msg)
 
