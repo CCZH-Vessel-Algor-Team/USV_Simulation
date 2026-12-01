@@ -43,6 +43,7 @@ def controller(monkeypatch):
     node.get_clock = lambda: SimpleNamespace(now=lambda: FakeTime(clock.ros))
     params = dict(max_reverse_thrust=-1.0,surge_linear_drag=0.0,surge_quadratic_drag=0.0,
                   yaw_linear_drag=0.0,yaw_quadratic_drag=0.0,thruster_half_separation=0.5,
+                  steering_gain=0.0, steering_max_angle=0.35, steering_min_forward_speed=0.3,
                   max_thrust=1000.0, v_kp=0.0, v_ki=200.0, v_kd=50.0,
                   w_kp=0.0, w_ki=100.0, w_kd=20.0, cmd_timeout=0.5,
                   odom_timeout=0.5, thrust_rate_limit=2.0)
@@ -250,3 +251,41 @@ def test_m10_allocation_honors_actual_reverse_thrust_limit(controller):
     node.cmd_callback(command(0.0,0.2));node.control_loop()
     assert node.left_pub.publish.call_args.args[0].data==-1000.0
     assert node.right_pub.publish.call_args.args[0].data==5000.0
+
+
+def test_coordinated_steering_is_opt_in_and_centres_when_stopped(controller):
+    node, clock = controller
+    old = node.get_parameter
+    params = {'steering_gain': 1.0, 'steering_max_angle': 0.3}
+    node.get_parameter = lambda name: SimpleNamespace(value=params[name]) if name in params else old(name)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(1.0, 0.5))
+    node.control_loop()
+    assert node.left_pos_pub.publish.call_args.args[0].data == pytest.approx(-0.3)
+    assert node.right_pos_pub.publish.call_args.args[0].data == pytest.approx(-0.3)
+
+    clock.ros = clock.steady = 0.10
+    node.cmd_callback(command(0.0, 0.5))
+    node.control_loop()
+    assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
+
+    node.cmd_callback(Twist())
+    assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
+
+
+def test_coordinated_steering_rejects_invalid_configuration(controller):
+    node, clock = controller
+    old = node.get_parameter
+    params = {'steering_gain': float('nan')}
+    node.get_parameter = lambda name: SimpleNamespace(value=params[name]) if name in params else old(name)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(1.0, 0.5))
+    node.control_loop()
+    assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
