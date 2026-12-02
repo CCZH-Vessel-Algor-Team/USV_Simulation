@@ -12,6 +12,15 @@ from nav_msgs.msg import Odometry
 from std_msgs.msg import Bool, Float64
 
 
+def limit_turn_speed(linear_velocity, angular_velocity, max_lateral_accel):
+    """Limit commanded |v * omega|; zero or invalid limit disables the option."""
+    if (not math.isfinite(max_lateral_accel) or max_lateral_accel <= 0.0
+            or abs(angular_velocity) <= 1e-6):
+        return linear_velocity
+    limit = max_lateral_accel / abs(angular_velocity)
+    return max(-limit, min(limit, linear_velocity))
+
+
 class PID:
     def __init__(self, kp, ki, kd, out_min, out_max):
         self.kp = kp
@@ -104,6 +113,8 @@ class CmdVelToThruster(Node):
         self.declare_parameter('odom_timeout', 0.5)
         self.declare_parameter('cmd_timeout', 1.0)
         self.declare_parameter('thrust_rate_limit', 0.0)
+        # Commanded lateral acceleration limit; zero preserves legacy behavior.
+        self.declare_parameter('max_turn_lateral_accel', 0.0)
 
         self.desired_v = 0.0
         self.desired_w = 0.0
@@ -232,7 +243,11 @@ class CmdVelToThruster(Node):
             self._w_pid = PID(w_kp, w_ki, w_kd, -max_t, max_t)
             self._last_w_kp, self._last_w_ki, self._last_w_kd = w_kp, w_ki, w_kd
 
-        base = self._v_pid.update(self.desired_v - self.actual_v, dt)
+        commanded_v = limit_turn_speed(
+            self.desired_v, self.desired_w,
+            self.get_parameter('max_turn_lateral_accel').value,
+        )
+        base = self._v_pid.update(commanded_v - self.actual_v, dt)
         diff = self._w_pid.update(self.desired_w - self.actual_w, dt)
         if not math.isfinite(base) or not math.isfinite(diff):
             self._publish_zero_thrust()
@@ -241,7 +256,7 @@ class CmdVelToThruster(Node):
         # Each motor supplies half the surge drag; yaw moment is 2*b*diff.
         drag = lambda linear, quadratic, velocity: linear*velocity + quadratic*velocity*abs(velocity)
         base += 0.5*drag(self.get_parameter('surge_linear_drag').value,
-                         self.get_parameter('surge_quadratic_drag').value, self.desired_v)
+                         self.get_parameter('surge_quadratic_drag').value, commanded_v)
         arm = self.get_parameter('thruster_half_separation').value
         if arm > 0.0:
             diff += drag(self.get_parameter('yaw_linear_drag').value,
