@@ -87,6 +87,20 @@ def test_every_odom_publishes_immediately_even_with_small_motion():
         assert output.poses[-1].pose.position.x == index * 0.01
 
 
+def test_mode_change_clears_trail_and_first_mode_does_not():
+    node, clock, _ = node_fixture()
+    node._mode = None
+    node._on_odom(odom(10, 4))
+    node._on_mode(SimpleNamespace(mode='NAVIGATION'))
+    assert len(node._trail.points) == 1
+    clock.seconds = 11
+    node._on_mode(SimpleNamespace(mode='HOLD'))
+    assert node._publisher.publish.call_args.args[0].poses == []
+    assert not node._trail.points
+    node._on_mode(SimpleNamespace(mode='HOLD'))
+    assert not node._trail.points
+
+
 def test_route_reset_publishes_empty_and_rejects_queued_old_odom():
     node, clock, _ = node_fixture()
     node._on_odom(odom(10))

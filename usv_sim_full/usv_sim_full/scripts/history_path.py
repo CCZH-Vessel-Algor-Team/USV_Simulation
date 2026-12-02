@@ -1,4 +1,8 @@
-"""Publish a bounded, time-windowed ownship trail; new route dispatches reset it."""
+"""Publish a bounded, time-windowed ownship trail.
+
+A new route, goal, or navigation action resets it. An autonomy mode change
+does too, so the previous mode's trail does not stay on screen.
+"""
 
 from collections import deque
 from copy import deepcopy
@@ -14,7 +18,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from tf2_geometry_msgs import do_transform_pose
 from tf2_ros import Buffer, TransformException, TransformListener
-from usv_interfaces.msg import WaypointList
+from usv_interfaces.msg import AutonomyState, WaypointList
 
 
 class Trail:
@@ -52,6 +56,7 @@ class HistoryPath(Node):
             'route_topic': '/route_planner/selected_path',
             'mission_topic': '/mission/waypoints',
             'goal_topic': '/usv_1/goal_pose',
+            'mode_topic': '/usv_1/autonomy/state',
             'navigation_actions': [
                 '/usv_1/navigate_to_pose', '/usv_1/navigate_through_poses',
                 '/usv_1/follow_waypoints',
@@ -83,7 +88,10 @@ class HistoryPath(Node):
             WaypointList, get('mission_topic'), self._reset, 10)
         self._goal_sub = self.create_subscription(
             PoseStamped, get('goal_topic'), self._reset, 10)
+        self._mode_sub = self.create_subscription(
+            AutonomyState, get('mode_topic'), self._on_mode, 10)
         self._action_goal_ids = set()
+        self._mode = None
         self._action_subs = [
             self.create_subscription(
                 GoalStatusArray, action + '/_action/status', self._on_action_status, latched)
@@ -109,6 +117,15 @@ class HistoryPath(Node):
             self._action_goal_ids.clear()
         self._last_now = now.nanoseconds
         return now
+
+    def _on_mode(self, message):
+        mode = message.mode
+        if self._mode is None:
+            self._mode = mode
+            return
+        if mode != self._mode:
+            self._mode = mode
+            self._reset(message)
 
     def _on_route(self, message):
         if message.poses:
@@ -195,3 +212,7 @@ def main(args=None):
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
