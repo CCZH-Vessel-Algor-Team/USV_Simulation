@@ -46,7 +46,7 @@ def controller(monkeypatch):
                   steering_gain=0.0, steering_max_angle=0.35, steering_min_forward_speed=0.3,
                   max_thrust=1000.0, v_kp=0.0, v_ki=200.0, v_kd=50.0,
                   w_kp=0.0, w_ki=100.0, w_kd=20.0, cmd_timeout=0.5,
-                  odom_timeout=0.5, thrust_rate_limit=2.0)
+                  odom_timeout=0.5, thrust_rate_limit=2.0, max_turn_lateral_accel=0.0)
     node.get_parameter = lambda name: SimpleNamespace(value=params[name])
     node._require_navigation_ready = True
     node._navigation_ready = False
@@ -95,6 +95,40 @@ def test_pid_reproduces_nonzero_output_even_with_zero_tracking_error():
     assert pid.update(0.0, 0.05) == pytest.approx(100.0)
     pid.reset()
     assert pid.update(0.0, 0.05) == 0.0
+
+
+@pytest.mark.parametrize('v,w,limit,expected', [
+    (3.0, 0.0, 0.5, 3.0),
+    (3.0, 0.8, 0.5, 0.625),
+    (3.0, -0.8, 0.5, 0.625),
+    (-3.0, 0.8, 0.5, -0.625),
+    (3.0, 0.8, 0.0, 3.0),
+    (3.0, 0.8, float('nan'), 3.0),
+])
+def test_turn_speed_limiter(v, w, limit, expected):
+    assert thruster.limit_turn_speed(v, w, limit) == pytest.approx(expected)
+
+
+def test_control_loop_uses_turn_limited_speed_for_pid_and_feedforward(controller):
+    node, clock = controller
+    original = node.get_parameter
+    overrides = {
+        'max_turn_lateral_accel': 0.5,
+        'v_kp': 100.0, 'v_ki': 0.0, 'v_kd': 0.0,
+        'w_kp': 0.0, 'w_ki': 0.0, 'w_kd': 0.0,
+        'surge_linear_drag': 100.0, 'thrust_rate_limit': 0.0,
+    }
+    node.get_parameter = lambda name: (
+        SimpleNamespace(value=overrides[name]) if name in overrides else original(name)
+    )
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(3.0, 1.0))
+    node.control_loop()
+    # 0.5 m/s * 100 PID + half of 100 N/(m/s) drag feedforward.
+    assert node.left_pub.publish.call_args.args[0].data == pytest.approx(75.0)
+    assert node.right_pub.publish.call_args.args[0].data == pytest.approx(75.0)
 
 
 @pytest.mark.parametrize('failure', ['zero_command', 'false_ready', 'stale_ready',
