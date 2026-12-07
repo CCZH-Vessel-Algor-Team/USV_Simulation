@@ -30,21 +30,3 @@ flowchart TB
 `dynamic_ship_manager` 从安装目录加载 13 项船型目录。新 10 款完整克隆原生 SDF，使用仅作用于
 所属模型的 `FleetBuoyancy`；不修改世界级浮力。RViz 通过目录/V2 配置服务选型并确认，管理器
 继续负责创建/删除场景确认与实测帧门控。
-
-## CCS BT v2 入口
-
-`CCS_Certified_Simulation_Environment.launch.py` 是当前 CCS 入口，默认启用 v2：
-
-```text
-CCS → nav2_sim_three_vision_mmwave_bringup → nav2_thruster_bringup → usv_autonomy
- │                                                               ├─ task_tree / mission
- └─ three_vision_one_mmwave.rviz → 运行时配置 → USV BT v2 面板       ├─ regular_safety / motion_gate
-                                                                 └─ simulation_controls（CCS 测试）
-```
-
-原 Navigation 2、G 工具和保存布局保留，增量附加 USV BT v2 页签。两种面板均通过 ManageMission
-创建和交接任务；原 G 直接创建受管任务，新增 U 工具只编辑草稿。最终运动经身份化命令和独立门控
-进入 managed_output 桥。`autonomy_v2` 与 `enable_autonomy_test_controls` 逐层显式传递，不另起重复导航/PID 链。
-
-当前模块化工作空间由 `usv_bringup/system.launch.py` 编排；BT v2 由 navigation 模块接入，
-control 模块独占受管推进器桥，不额外启动旧 CCS 全栈入口。

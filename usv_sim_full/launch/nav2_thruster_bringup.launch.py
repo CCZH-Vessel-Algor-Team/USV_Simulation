@@ -16,7 +16,6 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import PushRosNamespace, Node
 from ament_index_python.packages import get_package_share_directory
 from usv_sim_full.navigation_clock import set_navigation_clock
-from usv_sim_full.authority_config import authority_launch_arguments
 from usv_sim_full.launch_config_helpers import (
     default_radar_nav2_param_yaml,
     launch_verbose_enabled,
@@ -64,7 +63,6 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration('use_sim_time')
     verbose_launch = LaunchConfiguration('verbose_launch')
     enable_tf_namespace_relay = LaunchConfiguration('enable_tf_namespace_relay')
-    autonomy_v2 = LaunchConfiguration('autonomy_v2')
 
     def launch_tf_relay_node(context, *args, **kwargs):
         if enable_tf_namespace_relay.perform(context).lower() != 'true':
@@ -93,15 +91,6 @@ def generate_launch_description():
         ]
 
     def _launch_nav2_with_namespaced_map(context, *args, **kwargs):
-        authority = authority_launch_arguments(
-            LaunchConfiguration('authority_source', default='cc_state').perform(context),
-            LaunchConfiguration('enable_autonomy_test_controls').perform(context),
-            LaunchConfiguration('fcu_state_topic', default='/usv1/cc/state').perform(context),
-            LaunchConfiguration('fcu_state_clock', default='system').perform(context),
-        ) if autonomy_v2.perform(context).lower() == 'true' else {}
-        if (LaunchConfiguration('left_crossing_stand_on', default='false').perform(context).lower() == 'true'
-                and autonomy_v2.perform(context).lower() != 'true'):
-            raise ValueError('left_crossing_stand_on requires autonomy_v2')
         raw_ns = namespace.perform(context).strip().strip('/')
         resolved_params_file = params_file.perform(context)
         resolved_use_sim_time = use_sim_time.perform(context)
@@ -185,31 +174,6 @@ def generate_launch_description():
             )
         )
 
-        navigation_include = IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(nav2_launch_file),
-            launch_arguments={'namespace': namespace, 'params_file': tmp_file.name,
-                              'use_sim_time': resolved_use_sim_time}.items())
-        if autonomy_v2.perform(context).lower() == 'true':
-            v2_share = get_package_share_directory('usv_autonomy')
-            persistence = {}
-            database = LaunchConfiguration('autonomy_database', default='').perform(context).strip()
-            checkpoint = LaunchConfiguration('autonomy_rules_checkpoint', default='').perform(context).strip()
-            if bool(database) != bool(checkpoint):
-                raise ValueError('autonomy_database and autonomy_rules_checkpoint must be supplied together')
-            if database:
-                persistence = {'database': database, 'rules_checkpoint': checkpoint}
-            navigation_include = IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(os.path.join(v2_share, 'launch', 'autonomy.launch.py')),
-                launch_arguments={
-                    'namespace': resolved_ns, 'nav2_params': tmp_file.name,
-                    'use_sim_time': resolved_use_sim_time, 'simulation_thrusters': 'true',
-                    'thruster_params': resolved_control_params_file,
-                    **authority,
-                    'left_crossing_stand_on': LaunchConfiguration('left_crossing_stand_on', default='false').perform(context),
-                    'safety_points': f'/{resolved_ns}/sensors/radar/nav/points',
-                    'safety_sector': f'/{resolved_ns}/sensors/radar/nav/sector',
-                    **persistence,
-                }.items())
         stack = GroupAction([
             PushRosNamespace(namespace=namespace),
             Node(
@@ -226,14 +190,19 @@ def generate_launch_description():
                 }],
                 output='screen',
             ),
-            navigation_include
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(nav2_launch_file),
+                launch_arguments={
+                    'namespace': namespace,
+                    'params_file': tmp_file.name,
+                    'use_sim_time': resolved_use_sim_time,
+                }.items()
+            )
         ])
 
         return [*prefix_logs, info, stack]
 
     def launch_thruster_bridge(context, *args, **kwargs):
-        if autonomy_v2.perform(context).lower() == 'true':
-            return [LogInfo(msg='BT v2 owns the managed actuator bridge; awaiting explicit control authority.')]
         ns = namespace.perform(context).strip().strip('/')
         v = verbose_launch.perform(context)
         out = 'screen' if launch_verbose_enabled(v) else 'log'
@@ -261,15 +230,6 @@ def generate_launch_description():
         ]
 
     return LaunchDescription([
-        DeclareLaunchArgument('authority_source', default_value='cc_state'),
-        DeclareLaunchArgument('fcu_state_topic', default_value='/usv1/cc/state'),
-        DeclareLaunchArgument('fcu_state_clock', default_value='system'),
-        DeclareLaunchArgument('enable_autonomy_test_controls', default_value='false'),
-        DeclareLaunchArgument('left_crossing_stand_on', default_value='false'),
-        DeclareLaunchArgument('autonomy_database', default_value=''),
-        DeclareLaunchArgument('autonomy_rules_checkpoint', default_value=''),
-        DeclareLaunchArgument('autonomy_v2', default_value='false',
-                              description='Use task BT + lifecycle + independent managed output gate'),
         DeclareLaunchArgument(
             'namespace',
             default_value='usv_1',
