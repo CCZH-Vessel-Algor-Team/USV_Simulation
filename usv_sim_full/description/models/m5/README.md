@@ -117,6 +117,17 @@ selects another explicit parameter set. The launcher reuses the installed
 M5 scene and complete sensor rig, materializing only runtime copies; it does
 not maintain a second set of sensor mounts. CFD mode selects the separate
 `m5_cfd_0to3_control.yaml`; the identified PI values are not overwritten.
+The CFD simulation profile uses speed PI 30/8 and yaw PI 110/50, both with
+zero derivative. Power limits and fail-closed zero-command handling remain
+unchanged. These are simulation gains, not a real-vessel PID calibration.
+
+For the stock system profile, CFD mode also selects
+`m5_cfd_0to3_nav_overrides.yaml`: 6 m ALOS lookahead, 0.12 rad/s yaw-reference
+cap with matching smoother bounds, and a 200 ms BT action acknowledgement
+timeout. Cruise remains 3 m/s and acceleration limits are unchanged. An
+explicit custom `nav2_overrides_file` in a supplied system profile is
+preserved. Identified mode keeps `m5_nav_overrides.yaml` and its previous
+10 m / 0.08 rad/s settings.
 
 The v0.1 FLU equation is
 `(M_RB + A0) nu_dot + C_RB nu = tau_external + tau_H`.

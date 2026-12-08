@@ -82,6 +82,16 @@ def _system(context):
     control = 'm5_cfd_0to3_control.yaml' if mode == 'cfd_0to3_v01' else 'm5_control.yaml'
     profile['launches']['control'].setdefault('arguments', {})['params_file'] = {
         'path': os.path.join(share, 'config', control)}
+    navigation = profile['launches']['navigation'].setdefault('arguments', {})
+    nav_path = navigation.get('nav2_overrides_file', '')
+    if isinstance(nav_path, dict):
+        nav_path = nav_path['path']
+    # Switch only the stock M5 profile. Explicit custom navigation profiles
+    # remain authoritative, and identified keeps its original limits.
+    if (mode == 'cfd_0to3_v01' and nav_path == os.path.join(
+            share, 'config', 'm5_nav_overrides.yaml')):
+        navigation['nav2_overrides_file'] = {
+            'path': os.path.join(share, 'config', 'm5_cfd_0to3_nav_overrides.yaml')}
     with open(profile_path, 'w', encoding='utf-8') as stream:
         yaml.safe_dump(profile, stream, sort_keys=False)
     return [include_launch('usv_bringup', 'system.launch.py', {
