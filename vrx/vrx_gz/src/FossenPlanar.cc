@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -17,6 +18,8 @@
 #include <gz/sim/Model.hh>
 #include <gz/sim/System.hh>
 #include <gz/transport/Node.hh>
+
+#include "M5CfdModel.hh"
 
 namespace vrx
 {
@@ -53,6 +56,9 @@ namespace vrx
 /// xUabsU scaled by carrier_mass/M11 so that, after the carrier divides
 /// the external force, the total surge dynamics equal the identified
 /// model (see model.sdf comments for the exact numbers).
+/// Optional dynamics_model=cfd_0to3_v01 instead uses the complete rigid+BEM
+/// matrix and combined CFD loads in M5CfdModel. That mode must disable native
+/// planar Hydrodynamics drag; it preserves the same actuation/telemetry ABI.
 class FossenPlanar : public gz::sim::System,
   public gz::sim::ISystemConfigure, public gz::sim::ISystemPreUpdate,
   public gz::sim::ISystemReset
@@ -72,6 +78,23 @@ class FossenPlanar : public gz::sim::System,
       throw std::runtime_error("FossenPlanar: missing link inertia");
     this->mass = inertial->MassMatrix().Mass();
     this->izz = inertial->MassMatrix().Izz();
+    const auto dynamics = _sdf->Get<std::string>("dynamics_model", "identified").first;
+    if (dynamics == "cfd_0to3_v01")
+    {
+      for (const auto *key : {"cfd_mass", "cfd_cg_x", "cfd_cg_y", "cfd_yaw_inertia",
+        "cfd_origin_x", "cfd_origin_y", "cfd_zero_yaw_linear", "cfd_zero_yaw_quadratic"})
+      {
+        if (!_sdf->HasElement(key))
+          throw std::runtime_error(std::string("FossenPlanar: CFD requires explicit ") + key);
+      }
+      this->cfd = std::make_unique<M5CfdModel>(M5CfdModel::Parameters{
+        _sdf->Get<double>("cfd_mass"), _sdf->Get<double>("cfd_cg_x"),
+        _sdf->Get<double>("cfd_cg_y"), _sdf->Get<double>("cfd_yaw_inertia"),
+        _sdf->Get<double>("cfd_origin_x"), _sdf->Get<double>("cfd_origin_y"),
+        _sdf->Get<double>("cfd_zero_yaw_linear"), _sdf->Get<double>("cfd_zero_yaw_quadratic")});
+    }
+    else if (dynamics != "identified")
+      throw std::runtime_error("FossenPlanar: unknown dynamics_model");
     this->M << _sdf->Get<double>("m11", 50.05).first,
       _sdf->Get<double>("m22", 84.36).first,
       _sdf->Get<double>("m33", 17.21).first;
@@ -157,7 +180,7 @@ class FossenPlanar : public gz::sim::System,
         this->windCmdVelocity = gz::math::Vector3d(_msg.x(), _msg.y(), 0.0);
         this->windCmdValid = true;
       });
-    gzmsg << "FossenPlanar: complete M/C/D; input=" << mode
+    gzmsg << "FossenPlanar: dynamics=" << dynamics << "; input=" << mode
       << ", +/-" << this->limit << " N per side, spacing "
       << this->spacing << " m, wind "
       << (this->windEnable ? "on" : "off") << "\n";
@@ -233,11 +256,20 @@ class FossenPlanar : public gz::sim::System,
       tau[2] += windTorque;
     }
     Eigen::Matrix3d C;
-    C << 0, 0, -this->M[1] * nu[1],
-      0, 0, this->M[0] * nu[0],
-      this->M[1] * nu[1], -this->M[0] * nu[0], 0;
-    const Eigen::Vector3d dnu = (tau - C * nu -
-      this->D.cwiseProduct(nu)).cwiseQuotient(this->M);
+    Eigen::Vector3d dnu;
+    if (this->cfd)
+    {
+      const auto result = this->cfd->Evaluate(nu, tau);
+      C = result.rigidCoriolis;
+      dnu = result.acceleration;
+    }
+    else
+    {
+      C << 0, 0, -this->M[1] * nu[1],
+        0, 0, this->M[0] * nu[0],
+        this->M[1] * nu[1], -this->M[0] * nu[0], 0;
+      dnu = (tau - C * nu - this->D.cwiseProduct(nu)).cwiseQuotient(this->M);
+    }
 
     // World acceleration expressed in the rotating body frame is
     // [du-r*v, dv+r*u]. Gazebo already supplies rigid-body C_RB; applying
@@ -343,6 +375,7 @@ class FossenPlanar : public gz::sim::System,
   private: gz::transport::Node::Publisher telemetry;
   private: Eigen::Vector3d M;
   private: Eigen::Vector3d D;
+  private: std::unique_ptr<M5CfdModel> cfd;
   private: double mass{0}, izz{0}, spacing{0.52}, limit{125}, timeout{0.5};
   private: bool powerMode{false};
   private: double maxPower{20.0}, reverseScale{0.5};

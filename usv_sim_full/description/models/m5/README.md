@@ -1,6 +1,9 @@
-# M5 identified planar model
+# M5 planar models
 
-This model realizes the M5 first-round strict identification
+The M5 full-stack entry defaults to `cfd_0to3_v01`. Select
+`dynamics_model:=identified` to use the previous dynamics and matching PI.
+
+The optional identified model realizes the M5 first-round strict identification
 (`fossen_quadratic_bounded`, M5Experiment simple delivery 2026-11) on the
 real ~5.26 m "_20型船" hull mesh. The v1 dynamics entry is
 `usv_sim_full/launch/m5_dynamics_validation.launch.py`; the v2 full-stack
@@ -41,7 +44,7 @@ and cancel-to-zero wiring are therefore not evidence of a stopped vessel.
 Approach-speed planning and stationary-arrival/braking policy need separate
 work; this integration does not silently change fail-closed stop semantics.
 
-### Fast-response simulation profile
+### Identified backend: previous fast-response simulation profile
 
 The current M5 profile requests **3.0 m/s cruise**. Full-sensor, calm-water
 measurements at 20 kW per side gave 3.96145 m/s steady surge (14.261 km/h,
@@ -96,7 +99,76 @@ are unchanged. Camera images and GPU-ray measurements depend on their
 mounts; they are not merely frame definitions. These are legacy assumed
 installation positions, not independently surveyed M5 sensor calibration.
 
-## Scope and boundaries (read before reuse)
+## CFD 0-to-3 engineering model (v0.1, default)
+
+The M5 system entry and template default to the CFD model and its separate
+control profile:
+
+```bash
+ros2 launch usv_sim_full usv_bringup_system_m5.launch.py
+
+# Explicit legacy physics AND matching legacy PI:
+ros2 launch usv_sim_full usv_bringup_system_m5.launch.py dynamics_model:=identified
+```
+
+`config/m5_cfd_0to3.yaml` supplies the rigid-body prior, Owork position in
+base_link and low-speed yaw prior. `cfd_params_file:=/absolute/path.yaml`
+selects another explicit parameter set. The launcher reuses the installed
+M5 scene and complete sensor rig, materializing only runtime copies; it does
+not maintain a second set of sensor mounts. CFD mode selects the separate
+`m5_cfd_0to3_control.yaml`; the identified PI values are not overwritten.
+
+The v0.1 FLU equation is
+`(M_RB + A0) nu_dot + C_RB nu = tau_external + tau_H`.
+The complete symmetric v4 BEM matrix includes sway/yaw coupling. The CFD
+load combines the eight-node resistance table, `Y_static=-743.77241882*U*v`,
+four-speed static yaw table and two-anchor yaw-response scheduling. No extra
+added-mass Coriolis term or finite-frequency acceleration fit is added to
+this combined-load convention. CFD mode disables the native Hydrodynamics
+longitudinal drag: all three planar loads enter the same matrix solve.
+
+The supplied rigid-body values are a matched **R2-H1 engineering prior**:
+1807.75327193 kg, CG relative to Owork approximately
+(-0.414717686, +0.000600837) m, and Izz **about CG** 3911.24864197 kg m².
+They assume the prior six-battery/conditional XL motor/50 kg bow-box loading
+can be transferred to v4 using a common raw CAD datum; they are not current
+vessel measurements. Do not mix the Owork yaw diagonal or old effective
+identified inertia into the CG-inertia parameter. The tiny Owork XY offset
+in the supplied profile is a separate bbox-centred DAE alignment estimate,
+not a surveyed registration. The numerical carrier, buoyancy and visual
+draft remain the existing proxies, not CFD-matched 6-DOF hydrostatics.
+
+### Data support and unrestricted engineering extrapolation
+
+Resistance data cover forward u=0.5..3 m/s, static yaw u=1..3 and
+|beta|<=6 degrees. Dynamic anchors use A=0.1 rad and omega*L/u=0.5 at
+1 and 3 m/s. These ranges describe **data support, not runtime limits**.
+The implementation does not reject or clamp surge, sideslip or yaw rate
+when they leave those ranges:
+
+- Resistance interpolates k_R and continues the upper end segment; below
+  0.5 m/s it uses the first coefficient. Static yaw interpolates N/u² at
+  available angle/speed nodes and continues the end segments. Negative
+  sideslip uses odd symmetry, so independent negative-angle CFD residuals
+  remain residuals rather than being fitted away.
+- Reverse flow uses |u| for resistance/damping scheduling,
+  beta=atan2(v,|u|), and reverses the Yr/static-yaw terms with sign(u).
+  This is an explicit engineering continuation, not reverse-flow CFD.
+  Static yaw is zero at u=0; pure lateral motion still has quadratic sway
+  drag. The origin state has zero hydrodynamic load.
+- The low-speed yaw term uses w=(1-|u|²)² for |u|<1 and zero otherwise.
+  Its default quadratic value 2500 N m s²/rad² is a provisional prior;
+  set it to zero for the data-only baseline. The linear prior defaults to
+  zero. This does not change the 1 and 3 m/s yaw anchors.
+
+The existing per-side power/thrust limits, non-finite-input handling and
+command watchdogs are unchanged. Wind stays available as an external load;
+disable `wind_enable` in the CFD parameter overrides for table/reference
+checks, since zero mean wind still produces the existing still-air drag.
+No ocean-current relative-velocity model is introduced. Existing Spin and
+stationary-arrival limitations remain separate from this model update.
+
+## Identified-model scope and boundaries (read before reuse)
 
 1. **Validation scope.** The v1 SDF is an isolated dynamics model. The v2
    M5 entry adds the company sensor/control/navigation chain, but does not

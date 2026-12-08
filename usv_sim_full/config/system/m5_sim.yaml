@@ -3,7 +3,7 @@
 # 本文件差异：
 #   1. simulation 场景使用 m5_ccs_config.yaml（robot 段指向 m5.urdf.xacro，
 #      推进通道 thrusters.channel=power）。
-#   2. control 参数使用功率档 cmd_vel_to_thruster（output_mode=power）。
+#   2. M5入口默认CFD模型及独立功率PI；显式identified时改回旧控制参数。
 #   3. navigation 覆盖 M5 运动限制与按模型能力配置的恢复行为。
 #   4. communication/monitor 禁用（本地仿真无外设，与 ccs-local 口径一致）。
 # 未列出的模块参数沿用 usv_bringup 模块默认值（fusion I/O、TS 子系统、
@@ -73,7 +73,7 @@ launches:
       control_backend: thruster
       require_navigation_ready: true
       # cmd_vel_to_thruster 功率档（每侧 kW → FossenPlanar 查表映射）。
-      params_file: {path: ../m5_control.yaml}
+      params_file: {path: ../m5_cfd_0to3_control.yaml}
 
   grounding_safety:
     enabled: true

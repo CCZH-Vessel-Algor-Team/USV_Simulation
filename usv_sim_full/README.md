@@ -29,13 +29,16 @@ ros2 launch usv_sim_full main.launch.py config_path:=/path/to/full_config.yaml
 
 主配置文件为 `config/full_config.yaml`。
 
-### M5 辨识模型的独立系统入口
+### M5 模型的独立系统入口（默认 CFD）
 
 已安装配套 `usv_bringup`、导航和感知依赖后：
 
 ```bash
 ros2 launch usv_sim_full usv_bringup_system_m5.launch.py
 ```
+
+默认使用 `cfd_0to3_v01` 动力学及其配套控制参数。
+旧辨识模型与旧 PI 可通过 `dynamics_model:=identified` 显式选择。
 
 该入口使用仓库内 M5 场景、功率控制和 system profile；普通
 `usv_bringup system.launch.py` 及原 WAM-V 入口保持不变，不统一或隐式替换。

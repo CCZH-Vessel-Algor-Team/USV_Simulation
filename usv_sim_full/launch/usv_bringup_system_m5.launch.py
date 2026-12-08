@@ -1,4 +1,4 @@
-"""M5 identified planar model, full-stack default entry (delivered in-repo).
+"""M5 CFD planar model, full-stack default entry (delivered in-repo).
 
 Includes the unmodified usv_bringup system entrypoint with this package's
 config/system/m5_sim.yaml profile: the company module composition on the
@@ -10,13 +10,86 @@ this package only contributes the model, template wiring and the profile.
 """
 
 import os
+import tempfile
+
+import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 
 from usv_bringup.launch_utils import include_launch
+
+
+def _absolute_paths(value, directory):
+    """Resolve the system profile's explicit path objects before materializing it.
+
+    :param value: Parsed profile value.
+    :param directory: Original profile directory.
+    :return: Profile value with absolute path objects.
+    """
+    if isinstance(value, dict):
+        if set(value) == {'path'}:
+            path = os.path.expanduser(value['path'])
+            return {'path': os.path.abspath(os.path.join(directory, path))}
+        return {key: _absolute_paths(item, directory) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_absolute_paths(item, directory) for item in value]
+    return value
+
+
+def _system(context):
+    """Select legacy dynamics or compose the CFD profile from the same sensor rig.
+
+    :param context: ROS launch context.
+    :return: Included system entrypoint.
+    """
+    share = get_package_share_directory('usv_sim_full')
+    profile_path = os.path.abspath(os.path.expanduser(
+        LaunchConfiguration('system_config_file').perform(context)))
+    mode = LaunchConfiguration('dynamics_model').perform(context)
+    if mode not in ('identified', 'cfd_0to3_v01'):
+        raise RuntimeError('Unknown M5 dynamics_model: ' + mode)
+    with open(profile_path, encoding='utf-8') as stream:
+        profile = _absolute_paths(yaml.safe_load(stream), os.path.dirname(profile_path))
+    simulation = profile['launches']['simulation']['arguments']
+    scene_path = simulation['config_path']
+    if isinstance(scene_path, dict):
+        scene_path = scene_path['path']
+    if not os.path.isabs(scene_path):
+        scene_path = os.path.join(os.path.dirname(profile_path), scene_path)
+    with open(scene_path, encoding='utf-8') as stream:
+        scene = yaml.safe_load(stream)
+    robot = scene['robot_1']
+    if robot.get('xacro_template') != 'm5.urdf.xacro':
+        raise RuntimeError('M5 dynamics require the M5 robot template')
+    if mode == 'cfd_0to3_v01':
+        parameters_path = LaunchConfiguration('cfd_params_file').perform(context)
+        with open(parameters_path, encoding='utf-8') as stream:
+            parameters = yaml.safe_load(stream)
+        robot.setdefault('overrides', {}).update(parameters['model_overrides'])
+    robot.setdefault('overrides', {})['dynamics_model'] = mode
+    # Preserve source-file-relative intrinsics when the scene is copied.
+    scene['sensor_config_path'] = os.path.abspath(os.path.join(
+        os.path.dirname(scene_path), scene['sensor_config_path']))
+    directory = tempfile.mkdtemp(prefix='m5_' + mode + '_')
+    scene_copy = os.path.join(directory, 'scene.yaml')
+    profile_path = os.path.join(directory, 'system.yaml')
+    with open(scene_copy, 'w', encoding='utf-8') as stream:
+        yaml.safe_dump(scene, stream, sort_keys=False)
+    simulation['config_path'] = scene_copy
+    control = 'm5_cfd_0to3_control.yaml' if mode == 'cfd_0to3_v01' else 'm5_control.yaml'
+    profile['launches']['control'].setdefault('arguments', {})['params_file'] = {
+        'path': os.path.join(share, 'config', control)}
+    with open(profile_path, 'w', encoding='utf-8') as stream:
+        yaml.safe_dump(profile, stream, sort_keys=False)
+    return [include_launch('usv_bringup', 'system.launch.py', {
+        'system_config_file': profile_path,
+        'gz_headless': LaunchConfiguration('gz_headless'),
+        'launch_rviz': LaunchConfiguration('launch_rviz'),
+        'fastdds_profile_file': LaunchConfiguration('fastdds_profile_file'),
+    })]
 
 
 def generate_launch_description():
@@ -31,6 +104,13 @@ def generate_launch_description():
             'system_config_file', default_value=profile,
             description='系统模块 profile；默认使用随包安装的 M5 配置。'),
         DeclareLaunchArgument(
+            'dynamics_model', default_value='cfd_0to3_v01',
+            choices=['identified', 'cfd_0to3_v01'],
+            description='平面动力学；默认CFD工程模型，identified显式选择旧辨识模型。'),
+        DeclareLaunchArgument(
+            'cfd_params_file', default_value=os.path.join(share, 'config', 'm5_cfd_0to3.yaml'),
+            description='CFD刚体/Owork/低速阻尼参数；仅CFD模式读取。'),
+        DeclareLaunchArgument(
             'gz_headless', default_value='',
             description='覆盖 Gazebo 无界面开关；空值沿用 m5_sim.yaml（false）。'),
         DeclareLaunchArgument(
@@ -40,10 +120,4 @@ def generate_launch_description():
             'fastdds_profile_file', default_value='',
             description='空值保留调用方 DDS 环境（容器已验证的 UDPv4 配置）。'),
     ]
-    system = include_launch('usv_bringup', 'system.launch.py', {
-        'system_config_file': LaunchConfiguration('system_config_file'),
-        'gz_headless': LaunchConfiguration('gz_headless'),
-        'launch_rviz': LaunchConfiguration('launch_rviz'),
-        'fastdds_profile_file': LaunchConfiguration('fastdds_profile_file'),
-    })
-    return LaunchDescription(arguments + [system])
+    return LaunchDescription(arguments + [OpaqueFunction(function=_system)])

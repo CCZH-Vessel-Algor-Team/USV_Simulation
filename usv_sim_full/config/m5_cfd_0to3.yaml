@@ -1,0 +1,29 @@
+# M5 CFD 0-to-3 v0.1 (2026-12-07), SI and body FLU.
+# Data support: resistance u=.5..3; static yaw u=1..3, |beta|<=6deg;
+# dynamic yaw anchors u=1,3 at A=.1rad, omega*L/u=.5. These are provenance
+# bounds ONLY: runtime evaluation explicitly extrapolates, without clipping
+# velocity, sideslip or yaw rate to these bounds.
+#
+# Rigid-body prior: matched R2-H1 loading estimate (six 100kg batteries,
+# conditional XL motors and 50kg bow-box example), NOT measured v4 inertia.
+# Its Project-A CG is transferred to Owork under a shared-RAW assumption.
+# Do not replace only the total mass while treating the old CG/I_G as matched.
+#
+# Owork position in base_link is a separate engineering alignment: common
+# longitudinal/vertical CAD datums, with DAE transverse bbox recentered.
+# It is NOT a surveyed registration. Only XY enters this planar model.
+# The old numerical carrier / buoyancy / vertical draft remain unchanged;
+# this profile does not make the visual draft a CFD hydrostatic validation.
+model_overrides:
+  cfd_mass: 1807.7532719266608
+  cfd_cg_x: -0.4147176863804916
+  cfd_cg_y: 0.0006008366356692622
+  cfd_yaw_inertia: 3911.2486419738657
+  cfd_origin_x: 0.0005
+  cfd_origin_y: -0.00038475
+  cfd_zero_yaw_linear: 0.0
+  # Engineering prior, not CFD/BEM identification; set 0 for the data baseline.
+  cfd_zero_yaw_quadratic: 2500.0
+  # External wind remains available to the environment panel. Disable it for
+  # CFD table/reference checks, including still-air drag at zero mean wind.
+  wind_enable: true
