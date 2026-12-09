@@ -125,14 +125,10 @@ barrier 第三段 8m、lateral margin 0.3m（第一段 5.3m）。`heading_smooth
 - `scenario_manager_node` 默认不发布跟踪列表；认证配置由 `merge_certi_config.py` 显式启用，
   默认发布到 `/certificate_case/tracked_ships`。普通 CCS 的 `/dynamic_ship/tracked_ships`
   由动态船管理器／tracked merger 提供完整场景，不能另接一个只包含认证目标的完整列表发布者。
-- CCS 浮标栈开启时，动态船 GT 桥读取 `/_internal`，最终 `/sim/ground_truth` 由浮标栈的
-  `ground_truth_track_merger` 发布；浮标关闭时，桥读取 `/dynamic_ship/tracked_ships`，
-  由 `ccs_ground_truth_track_merger` 汇总各个 `_src` 输入。关闭动态船 GT 桥不关闭该备用 merger，
-  认证 GT 仍可使用它。
-- `ccs_certificate_encounter.launch.py` 沿用认证专用话题到 `_src/scenario` 的桥接。
-  旧 `certifi_launch.launch.py` 同样读取生成配置中的 `tracked_ships_topic`：浮标开启时输出到
-  `_src/scenario`，浮标关闭时直接输出最终 GT，避免和已有 merger 同时发布。
-- 这项接线隔离不将两种目标列表直接混入导航输入，也不改变认证场景已有的导航数据源选择。
+- 当前原生 Nav2 组合使用 Gazebo 激光点云感知新增目标；独立的动态船管理器、
+  静态浮标管理器和 RViz 标记负责交互，不需要浮标真值转换或多源真值合并。
+- 已移除旧的浮标感知真值桥与多源合并入口。旧 CCS 启动文件只保留可选的动态船
+  真值转换，不再自动合并 `_src` 话题；旧的多传感器感知流程不能假定存在最终合并 GT。
 
 #### 实测快照与失效处理
 

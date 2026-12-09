@@ -615,7 +615,6 @@ def launch_setup(context, *args, **kwargs):
                 ]),
                 launch_arguments={
                     'enable_dynamic_buoy_manager': 'true',
-                    'enable_dynamic_buoy_gt_bridge': 'true',
                     'remap_dynamic_ship_tracked': 'false',
                     'config_path': config_path,
                     'use_sim_time': use_sim_time,

@@ -509,6 +509,12 @@ class DynamicShipManager(Node):
         self.declare_parameter('shape', 'mesh_profile')
         self.declare_parameter('half_distance', 100.0)
         self.declare_parameter('pose_feedback_timeout', 1.0)
+        self.declare_parameter('scene_query_timeout_ms', 1000)
+        self.declare_parameter('scene_transition_timeout_sec', 2.0)
+        self.scene_query_timeout_ms = self.get_parameter('scene_query_timeout_ms').value
+        self.scene_transition_timeout_sec = self.get_parameter('scene_transition_timeout_sec').value
+        if self.scene_query_timeout_ms <= 0 or not math.isfinite(self.scene_transition_timeout_sec) or self.scene_transition_timeout_sec <= 0:
+            raise ValueError('Scene query and transition timeouts must be positive and finite')
         self.declare_parameter(
             'spawn_pose_topic', '/dynamic_ship/spawn_pose',
             ParameterDescriptor(
@@ -1058,13 +1064,15 @@ class DynamicShipManager(Node):
             if tmp_sdf_path and os.path.exists(tmp_sdf_path):
                 self._retained_spawn_sdf_paths.append(tmp_sdf_path)
 
-    def _gazebo_model_names(self, timeout_ms=1000):
+    def _gazebo_model_names(self, timeout_ms=None):
         """Read authoritative inventory without adding a pose pipeline.
 
         :param timeout_ms: Total scene query budget in milliseconds.
         :return: Model names, or None when inventory cannot be read.
         """
         try:
+            if timeout_ms is None:
+                timeout_ms = getattr(self, 'scene_query_timeout_ms', 1000)
             return self.gz_pose_cache.model_names(self.world_name, timeout_ms=timeout_ms)
         except Exception as error:
             self.get_logger().warn(
@@ -1073,15 +1081,15 @@ class DynamicShipManager(Node):
             return None
 
     def _wait_for_gazebo_model(self, model_name, expected_present):
-        """Poll scene state for up to two wall-clock seconds without holding locks.
+        """Poll scene state within the configured wall-clock budget without holding locks.
 
         :param model_name: Exact model name whose state must be confirmed.
         :param expected_present: True for creation, False for removal.
         :return: True only if a successful inventory confirms the requested state.
         """
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + getattr(self, 'scene_transition_timeout_sec', 2.0)
         while True:
-            timeout_ms = min(1000, int((deadline - time.monotonic()) * 1000))
+            timeout_ms = min(getattr(self, 'scene_query_timeout_ms', 1000), int((deadline - time.monotonic()) * 1000))
             if timeout_ms <= 0:
                 return False
             names = self._gazebo_model_names(timeout_ms=timeout_ms)

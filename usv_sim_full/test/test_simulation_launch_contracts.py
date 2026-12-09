@@ -4,12 +4,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shlex
 from types import SimpleNamespace
 
 import pytest
 import yaml
 from launch import LaunchContext
+from launch.substitutions import FindExecutable
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 
 
@@ -286,9 +286,12 @@ def test_headless_cli_uses_egl_and_leaves_default_gui_unchanged(monkeypatch, tmp
     assert len(processes) == (1 if offscreen else 2)
     commands = []
     for process in processes:
-        assert process.cmd[:2] == ['bash', '-lc']
-        commands.append(shlex.split(process.cmd[2].split('2>&1 |', 1)[0]))
+        # The launcher must signal Gazebo itself, not a shell around a pipeline.
+        assert process.cmd[0] == 'ruby'
+        assert isinstance(process.cmd[1], FindExecutable)
+        commands.append(process.cmd[2:])
     server_args = ['-r', '-s', str(world)] + (['--headless-rendering'] if offscreen else [])
-    assert commands[0] == ['ruby', '$(which gz)', 'sim', *server_args, '--force-version', '8']
+    assert commands[0] == ['sim', *server_args, '--force-version', '8']
     if not offscreen:
-        assert commands[1] == ['ruby', '$(which gz)', 'sim', '-g', '--force-version', '8']
+        assert commands[1] == ['sim', '-g', '--force-version', '8']
+        assert float(processes[1].sigterm_timeout) + float(processes[1].sigkill_timeout) <= 4.0

@@ -11,12 +11,11 @@
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable, OpaqueFunction, ExecuteProcess
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, FindExecutable
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory, get_package_prefix
 from usv_sim_full.launch_config_helpers import quiet_ros_node_kwargs
 import os
-import shlex
 import xml.etree.ElementTree as ET
 
 
@@ -192,17 +191,17 @@ def generate_launch_description():
         }
         processes = []
         for gz_args in gz_commands:
-            filtered_gz_command = (
-                'ruby "$(which gz)" sim '
-                f'{shlex.join(gz_args)} --force-version 8 '
-                '2>&1 | grep --line-buffered -vE -- '
-                '"SceneManager\\.cc:615|Could not find visual for entity: 0"; '
-                'gz_status=${PIPESTATUS[0]}; exit "$gz_status"'
-            )
+            # launch must own the actual Gazebo process so shutdown escalation
+            # reaches the GUI/server rather than leaving an orphan behind a pipe.
             processes.append(ExecuteProcess(
-                cmd=['bash', '-lc', filtered_gz_command],
-                output='screen',
+                cmd=['ruby', FindExecutable(name='gz'), 'sim', *gz_args,
+                     '--force-version', '8'],
+                name='gazebo_server' if '-s' in gz_args else 'gazebo_gui',
+                output='log',
                 additional_env=gz_environment,
+                # GUI teardown can hang in the renderer; bound its lifetime.
+                sigterm_timeout='5.0' if '-s' in gz_args else '2.0',
+                sigkill_timeout='5.0' if '-s' in gz_args else '2.0',
             ))
         return processes
     

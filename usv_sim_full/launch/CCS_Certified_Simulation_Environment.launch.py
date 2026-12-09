@@ -39,10 +39,9 @@ def _resolve_robot_namespace(config_path: str) -> str:
 
 
 def _dynamic_ship_ground_truth_bridge(context, *args, **kwargs):
-    """Select the dynamic-ship GT input and supply a merger only without the buoy stack.
+    """Select the optional dynamic-ship truth bridge input.
 
-    :param context: Launch context containing the shared buoy and ship-bridge switches.
-    :return: Optional ship bridge and, when needed, the single fallback GT merger.
+    Multi-source perception truth merging is not part of native lidar navigation.
     """
     enable = LaunchConfiguration('enable_dynamic_ship_gt_bridge').perform(context).strip().lower()
     enable_buoy = LaunchConfiguration('enable_dynamic_buoy_manager').perform(context).strip().lower()
@@ -77,27 +76,6 @@ def _dynamic_ship_ground_truth_bridge(context, *args, **kwargs):
     else:
         actions.append(LogInfo(msg='enable_dynamic_ship_gt_bridge:=false，跳过动态船真值转换节点。'))
 
-    # main.launch owns the merger when the buoy stack is enabled. The fallback
-    # also serves certificate GT when its dynamic-ship bridge is disabled.
-    if not buoy_enabled:
-        actions.append(Node(
-            package='ground_truth_sensor_sim',
-            executable='ground_truth_track_merger',
-            name='ccs_ground_truth_track_merger',
-            output='log',
-            parameters=[{
-                'use_sim_time': use_sim_time,
-                'input_topics': [
-                    '/sim/ground_truth/_src/scenario',
-                    '/sim/ground_truth/_src/dynamic_ships',
-                    '/sim/ground_truth/_src/dynamic_buoys',
-                ],
-                'output_topic': '/sim/ground_truth',
-                'markers_topic': '/sim/ground_truth_markers',
-                'publish_markers': True,
-                'frame_id': 'map',
-            }],
-        ))
     return actions
 
 

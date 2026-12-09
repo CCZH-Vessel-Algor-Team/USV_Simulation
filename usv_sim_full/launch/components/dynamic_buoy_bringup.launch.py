@@ -1,4 +1,4 @@
-"""Launch dynamic buoy manager, COLREGS merger, and ground-truth bridges."""
+"""Launch the buoy manager and tracked-ship list merger."""
 
 import os
 
@@ -26,7 +26,6 @@ def _dynamic_buoy_stack(context, *args, **kwargs):
 
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context).lower() == 'true'
     config_path = LaunchConfiguration('config_path').perform(context).strip()
-    enable_gt = LaunchConfiguration('enable_dynamic_buoy_gt_bridge').perform(context).strip().lower()
     remap_ship_tracked = LaunchConfiguration('remap_dynamic_ship_tracked').perform(context).strip().lower()
 
     world_name = LaunchConfiguration('world_name').perform(context).strip()
@@ -62,41 +61,6 @@ def _dynamic_buoy_stack(context, *args, **kwargs):
         ),
     ]
 
-    if enable_gt in ('true', '1', 'yes'):
-        actions.extend([
-            LogInfo(msg='启动 dynamic_buoy_to_ground_truth 与 ground_truth_track_merger。'),
-            Node(
-                package='ground_truth_sensor_sim',
-                executable='dynamic_buoy_to_ground_truth',
-                name='dynamic_buoy_to_ground_truth',
-                output='log',
-                parameters=[{
-                    'use_sim_time': use_sim_time,
-                    'input_topic': '/dynamic_buoy/buoys',
-                    'output_topic': '/sim/ground_truth/_src/dynamic_buoys',
-                    'frame_id': 'map',
-                }],
-            ),
-            Node(
-                package='ground_truth_sensor_sim',
-                executable='ground_truth_track_merger',
-                name='ground_truth_track_merger',
-                output='log',
-                parameters=[{
-                    'use_sim_time': use_sim_time,
-                    'input_topics': [
-                        '/sim/ground_truth/_src/scenario',
-                        '/sim/ground_truth/_src/dynamic_ships',
-                        '/sim/ground_truth/_src/dynamic_buoys',
-                    ],
-                    'output_topic': '/sim/ground_truth',
-                    'markers_topic': '/sim/ground_truth_markers',
-                    'publish_markers': True,
-                    'frame_id': 'map',
-                }],
-            ),
-        ])
-
     if remap_ship_tracked in ('true', '1', 'yes'):
         actions.insert(0, LogInfo(
             msg='dynamic_ship/tracked_ships 将由 merger 汇总；请 remap dynamic_ship_manager 到 _internal。'
@@ -110,12 +74,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'enable_dynamic_buoy_manager',
             default_value='true',
-            description='true：启动动态浮标管理、COLREGS 合并与 ground_truth 桥接。',
-        ),
-        DeclareLaunchArgument(
-            'enable_dynamic_buoy_gt_bridge',
-            default_value='true',
-            description='true：启动 BuoyArray -> /sim/ground_truth 合并链。',
+            description='true：启动动态浮标管理与目标船列表合并，不启动感知真值转换。',
         ),
         DeclareLaunchArgument(
             'remap_dynamic_ship_tracked',
