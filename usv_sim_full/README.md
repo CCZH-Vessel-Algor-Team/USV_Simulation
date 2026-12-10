@@ -37,9 +37,11 @@ ros2 launch usv_sim_full main.launch.py config_path:=/path/to/full_config.yaml
 ros2 launch usv_sim_full usv_bringup_system_m5.launch.py
 ```
 
-默认使用 `cfd_0to3_v01` 动力学及其配套控制、Nav2 参数：速度 PI 30/8、艏摇 PI
+默认使用 `cfd_0to3_v02` 动力学及其配套控制、Nav2 参数：速度 PI 30/8、艏摇 PI
 110/50（D 均为零），ALOS 前视距离 6m、角速度参考上限 0.12rad/s，平滑器同步。
 旧辨识模型与旧 PI、Nav2 限制可通过 `dynamics_model:=identified` 显式选择。
+CFD v0.1 可通过 `dynamics_model:=cfd_0to3_v01` 复现。v0.2 将低速二次占位
+替换为零来流主三周期的线性等效阻尼252.319951N·m·s/rad，适用幅频与外推方式见模型说明。
 
 该入口使用仓库内 M5 场景、功率控制和 system profile；普通
 `usv_bringup system.launch.py` 及原 WAM-V 入口保持不变，不统一或隐式替换。

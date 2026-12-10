@@ -49,8 +49,9 @@ def _system(context):
     profile_path = os.path.abspath(os.path.expanduser(
         LaunchConfiguration('system_config_file').perform(context)))
     mode = LaunchConfiguration('dynamics_model').perform(context)
-    if mode not in ('identified', 'cfd_0to3_v01'):
+    if mode not in ('identified', 'cfd_0to3_v01', 'cfd_0to3_v02'):
         raise RuntimeError('Unknown M5 dynamics_model: ' + mode)
+    is_cfd = mode in ('cfd_0to3_v01', 'cfd_0to3_v02')
     with open(profile_path, encoding='utf-8') as stream:
         profile = _absolute_paths(yaml.safe_load(stream), os.path.dirname(profile_path))
     simulation = profile['launches']['simulation']['arguments']
@@ -64,8 +65,11 @@ def _system(context):
     robot = scene['robot_1']
     if robot.get('xacro_template') != 'm5.urdf.xacro':
         raise RuntimeError('M5 dynamics require the M5 robot template')
-    if mode == 'cfd_0to3_v01':
+    if is_cfd:
         parameters_path = LaunchConfiguration('cfd_params_file').perform(context)
+        if not parameters_path:
+            parameters_path = os.path.join(share, 'config',
+                'm5_cfd_0to3_v02.yaml' if mode == 'cfd_0to3_v02' else 'm5_cfd_0to3.yaml')
         with open(parameters_path, encoding='utf-8') as stream:
             parameters = yaml.safe_load(stream)
         robot.setdefault('overrides', {}).update(parameters['model_overrides'])
@@ -79,7 +83,7 @@ def _system(context):
     with open(scene_copy, 'w', encoding='utf-8') as stream:
         yaml.safe_dump(scene, stream, sort_keys=False)
     simulation['config_path'] = scene_copy
-    control = 'm5_cfd_0to3_control.yaml' if mode == 'cfd_0to3_v01' else 'm5_control.yaml'
+    control = 'm5_cfd_0to3_control.yaml' if is_cfd else 'm5_control.yaml'
     profile['launches']['control'].setdefault('arguments', {})['params_file'] = {
         'path': os.path.join(share, 'config', control)}
     navigation = profile['launches']['navigation'].setdefault('arguments', {})
@@ -88,7 +92,7 @@ def _system(context):
         nav_path = nav_path['path']
     # Switch only the stock M5 profile. Explicit custom navigation profiles
     # remain authoritative, and identified keeps its original limits.
-    if (mode == 'cfd_0to3_v01' and nav_path == os.path.join(
+    if (is_cfd and nav_path == os.path.join(
             share, 'config', 'm5_nav_overrides.yaml')):
         navigation['nav2_overrides_file'] = {
             'path': os.path.join(share, 'config', 'm5_cfd_0to3_nav_overrides.yaml')}
@@ -114,12 +118,12 @@ def generate_launch_description():
             'system_config_file', default_value=profile,
             description='系统模块 profile；默认使用随包安装的 M5 配置。'),
         DeclareLaunchArgument(
-            'dynamics_model', default_value='cfd_0to3_v01',
-            choices=['identified', 'cfd_0to3_v01'],
-            description='平面动力学；默认CFD工程模型，identified显式选择旧辨识模型。'),
+            'dynamics_model', default_value='cfd_0to3_v02',
+            choices=['identified', 'cfd_0to3_v01', 'cfd_0to3_v02'],
+            description='平面动力学；默认CFD v0.2，v0.1及identified可显式选择。'),
         DeclareLaunchArgument(
-            'cfd_params_file', default_value=os.path.join(share, 'config', 'm5_cfd_0to3.yaml'),
-            description='CFD刚体/Owork/低速阻尼参数；仅CFD模式读取。'),
+            'cfd_params_file', default_value='',
+            description='CFD参数；空值按模型版本选择随包配置，非空值显式覆盖。'),
         DeclareLaunchArgument(
             'gz_headless', default_value='',
             description='覆盖 Gazebo 无界面开关；空值沿用 m5_sim.yaml（false）。'),

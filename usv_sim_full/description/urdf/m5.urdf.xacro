@@ -40,19 +40,20 @@
   <!-- Session-generated sensor overlay (same mechanism as the WAM-V). -->
   <xacro:arg name="has_extra_sensors" default="false"/>
   <xacro:arg name="extra_sensors" default=""/>
-  <!-- CFD defaults mirror m5_cfd_0to3.yaml for direct template users:
+  <!-- CFD defaults mirror the selected v0.1/v0.2 YAML for direct template users:
        R2-H1 loading/CG transfer and bbox-centred DAE alignment are engineering
        priors, NOT measured v4 rigid-body properties or surveyed registration.
        Model inertia is separate from the numerical carrier below. -->
-  <xacro:arg name="dynamics_model" default="cfd_0to3_v01"/>
+  <xacro:arg name="dynamics_model" default="cfd_0to3_v02"/>
   <xacro:arg name="cfd_mass" default="1807.7532719266608"/>
   <xacro:arg name="cfd_cg_x" default="-0.4147176863804916"/>
   <xacro:arg name="cfd_cg_y" default="0.0006008366356692622"/>
   <xacro:arg name="cfd_yaw_inertia" default="3911.2486419738657"/>
   <xacro:arg name="cfd_origin_x" default="0.0005"/>
   <xacro:arg name="cfd_origin_y" default="-0.00038475"/>
-  <xacro:arg name="cfd_zero_yaw_linear" default="0.0"/>
-  <xacro:arg name="cfd_zero_yaw_quadratic" default="2500.0"/>
+  <!-- Empty values select version-specific defaults; explicit overrides win. -->
+  <xacro:arg name="cfd_zero_yaw_linear" default=""/>
+  <xacro:arg name="cfd_zero_yaw_quadratic" default=""/>
   <xacro:arg name="wind_enable" default="true"/>
   <!-- Compatibility args: configs copied from the WAM-V may still carry
        robot.overrides / buoyancy_params keys, which session_manager forwards
@@ -164,15 +165,15 @@
       <link_name>${namespace}/base_link</link_name>
       <namespace>${namespace}</namespace>
       <dynamics_model>$(arg dynamics_model)</dynamics_model>
-      <xacro:if value="${m5_dynamics_model == 'cfd_0to3_v01'}">
+      <xacro:if value="${m5_dynamics_model in ['cfd_0to3_v01', 'cfd_0to3_v02']}">
         <cfd_mass>$(arg cfd_mass)</cfd_mass>
         <cfd_cg_x>$(arg cfd_cg_x)</cfd_cg_x>
         <cfd_cg_y>$(arg cfd_cg_y)</cfd_cg_y>
         <cfd_yaw_inertia>$(arg cfd_yaw_inertia)</cfd_yaw_inertia>
         <cfd_origin_x>$(arg cfd_origin_x)</cfd_origin_x>
         <cfd_origin_y>$(arg cfd_origin_y)</cfd_origin_y>
-        <cfd_zero_yaw_linear>$(arg cfd_zero_yaw_linear)</cfd_zero_yaw_linear>
-        <cfd_zero_yaw_quadratic>$(arg cfd_zero_yaw_quadratic)</cfd_zero_yaw_quadratic>
+        <cfd_zero_yaw_linear>${float('$(arg cfd_zero_yaw_linear)') if '$(arg cfd_zero_yaw_linear)' else (252.31995126276888 if m5_dynamics_model == 'cfd_0to3_v02' else 0.0)}</cfd_zero_yaw_linear>
+        <cfd_zero_yaw_quadratic>${float('$(arg cfd_zero_yaw_quadratic)') if '$(arg cfd_zero_yaw_quadratic)' else (0.0 if m5_dynamics_model == 'cfd_0to3_v02' else 2500.0)}</cfd_zero_yaw_quadratic>
       </xacro:if>
       <m11>2299.1122192994344</m11>
       <m22>2141.8764579801687</m22>

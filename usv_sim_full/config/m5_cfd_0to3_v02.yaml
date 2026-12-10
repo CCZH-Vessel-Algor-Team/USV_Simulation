@@ -1,0 +1,20 @@
+# M5 CFD v0.2 (2026-12-10), SI / body FLU; unrestricted engineering extrapolation.
+# Same R2-H1 loading and Owork/base_link registration priors as v0.1.
+# These rigid-body and mesh-registration values are estimates, not surveys.
+# Data: forward resistance .5..3 m/s, static yaw 1..3 m/s and |beta|<=6 deg.
+# Zero-flow yaw: T=18 s, r_peak=.028846153846153848 rad/s, A=.08263814352848413 rad.
+# Main three-cycle window [81,135) supplies d_eq0. Linear form is a local
+# equivalent closure, not an independently identified infinitesimal derivative.
+# Multiply by w=(1-|u|^2)^2 below |u|=1; do not add the old quadratic 2500.
+# BEM full matrix is retained; finite-frequency J_eq is not an extra inertia.
+# Support ranges are documentation only: reverse/overspeed/sideslip extrapolate.
+model_overrides:
+  cfd_mass: 1807.7532719266608
+  cfd_cg_x: -0.4147176863804916
+  cfd_cg_y: 0.0006008366356692622
+  cfd_yaw_inertia: 3911.2486419738657
+  cfd_origin_x: 0.0005
+  cfd_origin_y: -0.00038475
+  cfd_zero_yaw_linear: 252.31995126276888
+  cfd_zero_yaw_quadratic: 0.0
+  wind_enable: true

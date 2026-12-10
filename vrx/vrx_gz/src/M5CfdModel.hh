@@ -12,7 +12,7 @@
 
 namespace vrx
 {
-/// M5 CFD engineering model, 0-to-3 v0.1 (2026-12-07), SI / body FLU.
+/// M5 CFD engineering model, 0-to-3 v0.1/v0.2, SI / body FLU.
 /// Data support is forward u=0.5..3 m/s for resistance, u=1..3 and
 /// |beta|<=6 degrees for static yaw, and two finite-frequency yaw anchors.
 /// These are provenance bounds, NOT runtime limits: all finite velocities
@@ -40,8 +40,8 @@ class M5CfdModel
     Eigen::Matrix3d rigidCoriolis;
   };
 
-  public: explicit M5CfdModel(const Parameters &_parameters)
-    : parameters(_parameters)
+  public: explicit M5CfdModel(const Parameters &_parameters, bool _v02 = false)
+    : parameters(_parameters), v02(_v02)
   {
     const auto &p = this->parameters;
     for (double value : {p.mass, p.cgX, p.cgY, p.yawInertia,
@@ -110,10 +110,13 @@ class M5CfdModel
     const double direction = u < 0 ? -1.0 : (u > 0 ? 1.0 : 0.0);
     const double beta = (u == 0 && v == 0) ? 0.0 : std::atan2(v, speed);
     const double alpha = speed <= 1 ? 0.0 : (speed >= 3 ? 1.0 : (speed - 1) / 2);
-    const double yr = direction * ((1 - alpha) * speed * 869.355 +
-      alpha * (speed / 3) * 2131.728917);
-    const double dr = (1 - alpha) * speed * 2338.720055 +
-      alpha * (speed / 3) * 8998.256449;
+    // v0.2 restores source precision; v0.1 retains its published coefficients.
+    const double yr = direction * ((1 - alpha) * speed *
+      (this->v02 ? 869.354887734138 : 869.355) + alpha * (speed / 3) *
+      (this->v02 ? 2131.728916765333 : 2131.728917));
+    const double dr = (1 - alpha) * speed *
+      (this->v02 ? 2338.720055417689 : 2338.720055) + alpha * (speed / 3) *
+      (this->v02 ? 8998.256448717362 : 8998.256449);
     const double low = speed < 1 ? std::pow(1 - speed * speed, 2) : 0.0;
     const double yawPrior = -low * (this->parameters.zeroYawLinear * r +
       this->parameters.zeroYawQuadratic * std::abs(r) * r);
@@ -175,6 +178,7 @@ class M5CfdModel
   }
 
   private: Parameters parameters;
+  private: bool v02;
   private: Eigen::Matrix3d toOrigin;
   private: Eigen::Matrix3d rigidMass;
   private: Eigen::Matrix3d massAtBase;

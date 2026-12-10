@@ -1,6 +1,6 @@
 # M5 planar models
 
-The M5 full-stack entry defaults to `cfd_0to3_v01`. Select
+The M5 full-stack entry defaults to `cfd_0to3_v02`. Select
 `dynamics_model:=identified` to use the previous dynamics and matching PI.
 
 The optional identified model realizes the M5 first-round strict identification
@@ -99,7 +99,7 @@ are unchanged. Camera images and GPU-ray measurements depend on their
 mounts; they are not merely frame definitions. These are legacy assumed
 installation positions, not independently surveyed M5 sensor calibration.
 
-## CFD 0-to-3 engineering model (v0.1, default)
+## CFD 0-to-3 engineering model (v0.2, default)
 
 The M5 system entry and template default to the CFD model and its separate
 control profile:
@@ -107,13 +107,17 @@ control profile:
 ```bash
 ros2 launch usv_sim_full usv_bringup_system_m5.launch.py
 
+# Explicit CFD v0.1 (previous quadratic prior and coefficient precision):
+ros2 launch usv_sim_full usv_bringup_system_m5.launch.py dynamics_model:=cfd_0to3_v01
+
 # Explicit legacy physics AND matching legacy PI:
 ros2 launch usv_sim_full usv_bringup_system_m5.launch.py dynamics_model:=identified
 ```
 
-`config/m5_cfd_0to3.yaml` supplies the rigid-body prior, Owork position in
-base_link and low-speed yaw prior. `cfd_params_file:=/absolute/path.yaml`
-selects another explicit parameter set. The launcher reuses the installed
+`config/m5_cfd_0to3_v02.yaml` supplies the v0.2 rigid-body prior, Owork position
+in base_link and low-speed yaw closure. Explicit v0.1 selects the preserved
+`config/m5_cfd_0to3.yaml`. An empty `cfd_params_file` selects by version;
+`cfd_params_file:=/absolute/path.yaml` selects an explicit override. The launcher reuses the installed
 M5 scene and complete sensor rig, materializing only runtime copies; it does
 not maintain a second set of sensor mounts. CFD mode selects the separate
 `m5_cfd_0to3_control.yaml`; the identified PI values are not overwritten.
@@ -129,7 +133,7 @@ explicit custom `nav2_overrides_file` in a supplied system profile is
 preserved. Identified mode keeps `m5_nav_overrides.yaml` and its previous
 10 m / 0.08 rad/s settings.
 
-The v0.1 FLU equation is
+Both versions use the FLU equation
 `(M_RB + A0) nu_dot + C_RB nu = tau_external + tau_H`.
 The complete symmetric v4 BEM matrix includes sway/yaw coupling. The CFD
 load combines the eight-node resistance table, `Y_static=-743.77241882*U*v`,
@@ -168,9 +172,22 @@ when they leave those ranges:
   Static yaw is zero at u=0; pure lateral motion still has quadratic sway
   drag. The origin state has zero hydrodynamic load.
 - The low-speed yaw term uses w=(1-|u|²)² for |u|<1 and zero otherwise.
-  Its default quadratic value 2500 N m s²/rad² is a provisional prior;
-  set it to zero for the data-only baseline. The linear prior defaults to
-  zero. This does not change the 1 and 3 m/s yaw anchors.
+  v0.2 uses `-w * 252.31995126276888 * r`, with quadratic coefficient zero.
+  This is a local linear-equivalent engineering closure from the main three
+  zero-flow yaw cycles [81,135) s: period 18 s, peak yaw rate
+  0.028846153846153848 rad/s, angle amplitude 0.08263814352848413 rad.
+  One amplitude/frequency does not identify independent linear and quadratic
+  damping laws. The connection below 1 m/s is an engineering assumption.
+  v0.1 retains linear zero and quadratic 2500 N m s²/rad².
+
+v0.2 restores the original precision of the 1/3 m/s dynamic coefficients;
+the resistance/static-yaw tables and the full BEM matrix remain unchanged.
+The zero-flow finite-frequency equivalent inertia 3077.877490 kg m² is a
+comparison value, not a replacement or an addition to BEM. The alternative
+pure-quadratic coefficient 10304.924568 N m s²/rad² only matches the reference
+fundamental under a pure-quadratic assumption; when exploring that alternative,
+replace the low-speed linear term rather than adding both. The five-cycle pooled
+value 253.036454 is a sensitivity result; the default uses the main three cycles.
 
 The existing per-side power/thrust limits, non-finite-input handling and
 command watchdogs are unchanged. Wind stays available as an external load;

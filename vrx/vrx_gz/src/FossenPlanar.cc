@@ -56,7 +56,7 @@ namespace vrx
 /// xUabsU scaled by carrier_mass/M11 so that, after the carrier divides
 /// the external force, the total surge dynamics equal the identified
 /// model (see model.sdf comments for the exact numbers).
-/// Optional dynamics_model=cfd_0to3_v01 instead uses the complete rigid+BEM
+/// Optional dynamics_model=cfd_0to3_v01 or cfd_0to3_v02 uses the complete rigid+BEM
 /// matrix and combined CFD loads in M5CfdModel. That mode must disable native
 /// planar Hydrodynamics drag; it preserves the same actuation/telemetry ABI.
 class FossenPlanar : public gz::sim::System,
@@ -79,7 +79,7 @@ class FossenPlanar : public gz::sim::System,
     this->mass = inertial->MassMatrix().Mass();
     this->izz = inertial->MassMatrix().Izz();
     const auto dynamics = _sdf->Get<std::string>("dynamics_model", "identified").first;
-    if (dynamics == "cfd_0to3_v01")
+    if (dynamics == "cfd_0to3_v01" || dynamics == "cfd_0to3_v02")
     {
       for (const auto *key : {"cfd_mass", "cfd_cg_x", "cfd_cg_y", "cfd_yaw_inertia",
         "cfd_origin_x", "cfd_origin_y", "cfd_zero_yaw_linear", "cfd_zero_yaw_quadratic"})
@@ -91,7 +91,8 @@ class FossenPlanar : public gz::sim::System,
         _sdf->Get<double>("cfd_mass"), _sdf->Get<double>("cfd_cg_x"),
         _sdf->Get<double>("cfd_cg_y"), _sdf->Get<double>("cfd_yaw_inertia"),
         _sdf->Get<double>("cfd_origin_x"), _sdf->Get<double>("cfd_origin_y"),
-        _sdf->Get<double>("cfd_zero_yaw_linear"), _sdf->Get<double>("cfd_zero_yaw_quadratic")});
+        _sdf->Get<double>("cfd_zero_yaw_linear"), _sdf->Get<double>("cfd_zero_yaw_quadratic")},
+        dynamics == "cfd_0to3_v02");
     }
     else if (dynamics != "identified")
       throw std::runtime_error("FossenPlanar: unknown dynamics_model");
