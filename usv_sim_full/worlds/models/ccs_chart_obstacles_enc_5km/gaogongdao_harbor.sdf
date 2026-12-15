@@ -66,14 +66,6 @@
           </box>
         </geometry>
       </collision>
-      <collision name="building_or_wall_7">
-        <pose>-70 -109 4.550000000000001 0 0 0.4426652872937413</pose>
-        <geometry>
-          <box>
-            <size>5.0 3.0 2.7</size>
-          </box>
-        </geometry>
-      </collision>
       <collision name="building_or_wall_8">
         <pose>9 -34 4.65 0 0 1.2234793389075063</pose>
         <geometry>

@@ -114,6 +114,13 @@
     </include>
 
     <include>
+      <name>gaogongdao_pier_lighthouse</name>
+      <!-- Replaces the pier-end service hut; base rests on the 3.2 m deck. -->
+      <pose>-240 161 3.2 0 0 0.4426652872937413</pose>
+      <uri>model://lighthouse</uri>
+    </include>
+
+    <include>
       <name>CCS Tianwan Bridge</name>
       <pose>0 0 0 0 0 0</pose>
       <uri>model://ccs_tianwan_bridge</uri>

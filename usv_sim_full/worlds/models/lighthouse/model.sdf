@@ -1,0 +1,41 @@
+<?xml version='1.0' encoding='utf-8'?>
+<sdf version="1.9">
+  <model name="lighthouse">
+    <static>true</static>
+    <link name="body">
+      <visual name="appearance">
+        <geometry>
+          <mesh>
+            <uri>model://lighthouse/meshes/lighthouse.obj</uri>
+          </mesh>
+        </geometry>
+      </visual>
+      <collision name="base">
+        <pose>0 0 1.05459387 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>2.74833555 2.74833555 2.10918775</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="tower">
+        <pose>0 0 5.92809587 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>1.18242344</radius>
+            <length>7.63781625</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <collision name="lantern">
+        <pose>0 0 10.76964048 0 0 0</pose>
+        <geometry>
+          <cylinder>
+            <radius>0.75099867</radius>
+            <length>1.9494008</length>
+          </cylinder>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>
