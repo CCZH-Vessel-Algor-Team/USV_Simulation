@@ -26,11 +26,20 @@
   </xacro:macro>
 
   <!-- Propeller force and rotation are handled once by ThrusterTilt. -->
-  <xacro:macro name="tilting_thruster_dynamics" params="ns side">
+  <xacro:macro name="tilting_thruster_dynamics" params="ns side use_velocity_commands:=true p_gain:=1.0 i_gain:=0.1 d_gain:=0.01 cmd_max:=1000.0 cmd_min:=-1000.0">
     <gazebo>
       <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
         <joint_name>${ns}/${side}_chassis_engine_joint</joint_name>
+        <xacro:if value="${use_velocity_commands}">
         <use_velocity_commands>true</use_velocity_commands>
+        </xacro:if>
+        <xacro:unless value="${use_velocity_commands}">
+        <p_gain>${p_gain}</p_gain>
+        <i_gain>${i_gain}</i_gain>
+        <d_gain>${d_gain}</d_gain>
+        <cmd_max>${cmd_max}</cmd_max>
+        <cmd_min>${cmd_min}</cmd_min>
+        </xacro:unless>
         <topic>${ns}/thrusters/${side}/pos</topic>
         <name>${side}</name>
       </plugin>

@@ -61,12 +61,14 @@
   <xacro:arg name="nR" default="8000.0"/>
   <xacro:arg name="nRR" default="18000.0"/>
 
-  <!-- 推进器：双艉挂机，位置相对 base_link。 -->
+  <!-- 推进器：两台靠近布置的艉挂机，并联偏转（两台同推力、同偏转）；位置相对 base_link。 -->
   <xacro:arg name="thruster_config" default="CUSTOM"/>
   <xacro:arg name="thruster_pos_x" default="-4.945257959812494"/>
   <xacro:arg name="thruster_pos_y_left" default="0.6202656280583687"/>
   <xacro:arg name="thruster_pos_y_right" default="-0.6202656280583687"/>
   <xacro:arg name="thruster_pos_z" default="0.45102039798251525"/>
+  <!-- 左右偏转关节的对称限位，默认 28 deg；避免碰撞代理在约 30 deg 接触 jamming。 -->
+  <xacro:arg name="thruster_steer_max_angle" default="0.4886921905584123"/>
 
   <!-- 可选外设/附件；M10 使用自身 CAD 几何并沿用 M5 的设备协议。 -->
   <xacro:arg name="vessel_devices_enabled" default="false"/>
@@ -153,8 +155,13 @@
   <xacro:m10_engine side="left" cfg="${m10_cfg}" tilt_enabled="${m10_tilt_enabled}"/>
   <xacro:m10_engine side="right" cfg="${m10_cfg}" tilt_enabled="${m10_tilt_enabled}"/>
   <xacro:if value="${m10_tilt_enabled}">
-    <xacro:tilting_thruster_dynamics ns="${namespace}" side="left"/>
-    <xacro:tilting_thruster_dynamics ns="${namespace}" side="right"/>
+    <!-- Strong position servos reject the small propeller-axis offset torque
+         at high thrust; weak gains let left/right outboards deflect
+         differently and couple yaw into roll. -->
+    <xacro:tilting_thruster_dynamics ns="${namespace}" side="left"
+      use_velocity_commands="false" p_gain="1500.0" i_gain="0.0" d_gain="65.0" cmd_max="1000.0" cmd_min="-1000.0"/>
+    <xacro:tilting_thruster_dynamics ns="${namespace}" side="right"
+      use_velocity_commands="false" p_gain="1500.0" i_gain="0.0" d_gain="65.0" cmd_max="1000.0" cmd_min="-1000.0"/>
     <xacro:thruster_tilt_control ns="${namespace}" cfg="${m10_cfg}" propeller_diameter="0.26"/>
   </xacro:if>
   <xacro:unless value="${m10_tilt_enabled}">

@@ -21,6 +21,65 @@ def limit_turn_speed(linear_velocity, angular_velocity, max_lateral_accel):
     return max(-limit, min(limit, linear_velocity))
 
 
+def allocate_steerable_pair(fx, fy, max_angle, max_total, min_total,
+                            preferred_sign=1.0, force_deadband=0.0):
+    """Allocate total surge/lateral force to common thrust and deflect angle.
+
+    Both thrusters are close together aft of the centre of mass and receive the
+    same signed thrust and the same left/right deflection. Positive steering
+    rotates the propeller thrust axis from +X towards +Y; at an aft thruster
+    this produces a negative yaw moment for forward thrust.
+
+    ``preferred_sign`` breaks the symmetric forward/reverse ambiguity when the
+    surge demand is near zero; without it tiny force noise would chatter
+    between forward and reverse thrust while producing the same yaw moment.
+    """
+    if not all(math.isfinite(value) for value in (
+        fx, fy, max_angle, max_total, min_total,
+        preferred_sign, force_deadband,
+    )):
+        return 0.0, 0.0
+    if (max_angle <= 0.0 or max_total <= 0.0 or min_total > max_total
+            or force_deadband < 0.0):
+        return 0.0, 0.0
+    magnitude = math.hypot(fx, fy)
+    if magnitude <= 1e-9:
+        return 0.0, 0.0
+    angle = math.atan2(fy, fx)
+    # Forward thrust can match angles in [-max_angle, max_angle], reverse thrust
+    # matches the opposite cone around +/-pi.  When the requested force is
+    # mostly lateral, steer to the cone boundary and scale thrust so the lateral
+    # (yaw) component is preserved; braking along surge then uses thrust
+    # reversal with mirrored deflection instead of cancelling the yaw demand.
+    reverse_angle = angle - math.pi if angle >= 0.0 else angle + math.pi
+    if abs(angle) <= max_angle:
+        total = magnitude
+        steer = angle
+    elif abs(reverse_angle) <= max_angle:
+        total = -magnitude
+        steer = reverse_angle
+    else:
+        if abs(fx) > force_deadband:
+            # Surge demand is significant: honor it with maximum deflection
+            # instead of boosting thrust to satisfy an over-large lateral
+            # request, which would accelerate the hull at full throttle.
+            total = fx / math.cos(max_angle)
+            steer = math.copysign(max_angle, fy) if fx > 0.0 else -math.copysign(max_angle, fy)
+        else:
+            # Near-zero surge (e.g. turn-in-place gate): prioritize yaw and
+            # choose forward/reverse thrust with hysteresis to avoid chatter.
+            sign = 1.0 if preferred_sign >= 0.0 else -1.0
+            steer_magnitude = math.copysign(max_angle, fy)
+            if sign > 0.0:
+                total = abs(fy) / math.sin(max_angle)
+                steer = steer_magnitude
+            else:
+                total = -abs(fy) / math.sin(max_angle)
+                steer = -steer_magnitude
+    total = max(min_total, min(max_total, total))
+    return total, steer
+
+
 class PID:
     def __init__(self, kp, ki, kd, out_min, out_max):
         self.kp = kp
@@ -115,6 +174,38 @@ class CmdVelToThruster(Node):
         self.declare_parameter('thrust_rate_limit', 0.0)
         # Commanded lateral acceleration limit; zero preserves legacy behavior.
         self.declare_parameter('max_turn_lateral_accel', 0.0)
+        # M5 stays differential; M10 uses two parallel steerable thrusters.
+        self.declare_parameter('drive_mode', 'differential')
+        self.declare_parameter('max_steer_angle', 0.7853981633974483)
+        self.declare_parameter('steerable_lever_arm', 3.75)
+        self.declare_parameter('steer_rate_limit', 0.0)
+        self.declare_parameter('steerable_force_deadband', 0.0)
+
+        drive_mode = (
+            self.get_parameter('drive_mode')
+            .get_parameter_value().string_value.strip().lower()
+        )
+        if drive_mode not in ('differential', 'steerable_pair'):
+            raise ValueError(
+                'drive_mode must be differential or steerable_pair'
+            )
+        self.drive_mode = drive_mode
+        if self.drive_mode == 'steerable_pair':
+            max_steer = self.get_parameter('max_steer_angle').value
+            lever = self.get_parameter('steerable_lever_arm').value
+            steer_rate = self.get_parameter('steer_rate_limit').value
+            force_deadband = self.get_parameter('steerable_force_deadband').value
+            if (not math.isfinite(max_steer) or
+                    not 0.0 < max_steer <= math.pi / 2.0):
+                raise ValueError(
+                    'max_steer_angle must be finite and in (0, pi/2]'
+                )
+            if not math.isfinite(lever) or lever <= 0.0:
+                raise ValueError('steerable_lever_arm must be finite and > 0')
+            if not math.isfinite(steer_rate) or steer_rate < 0.0:
+                raise ValueError('steer_rate_limit must be finite and >= 0')
+            if not math.isfinite(force_deadband) or force_deadband < 0.0:
+                raise ValueError('steerable_force_deadband must be finite and >= 0')
 
         self.desired_v = 0.0
         self.desired_w = 0.0
@@ -124,6 +215,7 @@ class CmdVelToThruster(Node):
         self._cmd_stamp = None
         self._last_control = self.get_clock().now()
         self._cmd_active = False
+        self._last_steer = 0.0
 
         rate = self.get_parameter('control_rate').value
         timer_clock = (
@@ -146,7 +238,8 @@ class CmdVelToThruster(Node):
 
         self.get_logger().info(
             f'PID cmd_vel->thruster started for {self.namespace}: '
-            f'cmd={cmd_vel_topic}, odom={odom_topic}, rate={rate:.0f}Hz'
+            f'mode={self.drive_mode}, cmd={cmd_vel_topic}, '
+            f'odom={odom_topic}, rate={rate:.0f}Hz'
         )
 
     def cmd_callback(self, msg):
@@ -183,6 +276,8 @@ class CmdVelToThruster(Node):
         self._cmd_active = False
         self._cmd_stamp = None
         self._last_left = self._last_right = 0.0
+        if hasattr(self, '_last_steer'):
+            self._last_steer = 0.0
         if hasattr(self, '_v_pid'):
             self._v_pid.reset()
         if hasattr(self, '_w_pid'):
@@ -236,12 +331,23 @@ class CmdVelToThruster(Node):
             self._publish_zero_thrust()
             return
 
-        if not hasattr(self, '_v_pid') or v_kp != self._last_v_kp or v_ki != self._last_v_ki or v_kd != self._last_v_kd:
-            self._v_pid = PID(v_kp, v_ki, v_kd, -max_t, max_t)
+        mode = getattr(self, 'drive_mode', 'differential')
+        reverse = self.get_parameter('max_reverse_thrust').value
+        min_t = -max_t if reverse < 0 else -min(reverse, max_t)
+        if mode == 'steerable_pair':
+            v_out_min, v_out_max = 2.0 * min_t, 2.0 * max_t
+        else:
+            v_out_min, v_out_max = -max_t, max_t
+
+        if (not hasattr(self, '_v_pid') or getattr(self, '_pid_mode', None) != mode
+                or v_kp != self._last_v_kp or v_ki != self._last_v_ki or v_kd != self._last_v_kd):
+            self._v_pid = PID(v_kp, v_ki, v_kd, v_out_min, v_out_max)
             self._last_v_kp, self._last_v_ki, self._last_v_kd = v_kp, v_ki, v_kd
-        if not hasattr(self, '_w_pid') or w_kp != self._last_w_kp or w_ki != self._last_w_ki or w_kd != self._last_w_kd:
+        if (not hasattr(self, '_w_pid') or getattr(self, '_pid_mode', None) != mode
+                or w_kp != self._last_w_kp or w_ki != self._last_w_ki or w_kd != self._last_w_kd):
             self._w_pid = PID(w_kp, w_ki, w_kd, -max_t, max_t)
             self._last_w_kp, self._last_w_ki, self._last_w_kd = w_kp, w_ki, w_kd
+        self._pid_mode = mode
 
         commanded_v = limit_turn_speed(
             self.desired_v, self.desired_w,
@@ -253,16 +359,75 @@ class CmdVelToThruster(Node):
             self._publish_zero_thrust()
             return
 
-        # Each motor supplies half the surge drag; yaw moment is 2*b*diff.
         drag = lambda linear, quadratic, velocity: linear*velocity + quadratic*velocity*abs(velocity)
+        arm = self.get_parameter('thruster_half_separation').value
+        rate_limit = self.get_parameter('thrust_rate_limit').value
+
+        if mode == 'steerable_pair':
+            max_steer = self.get_parameter('max_steer_angle').value
+            lever = self.get_parameter('steerable_lever_arm').value
+            steer_rate = self.get_parameter('steer_rate_limit').value
+            force_deadband = self.get_parameter('steerable_force_deadband').value
+            if (not math.isfinite(max_steer) or not 0.0 < max_steer <= math.pi / 2.0
+                    or not math.isfinite(lever) or lever <= 0.0
+                    or not math.isfinite(steer_rate) or steer_rate < 0.0
+                    or not math.isfinite(force_deadband) or force_deadband < 0.0):
+                self._publish_zero_thrust()
+                return
+
+            # Total surge force includes full hull drag (both motors share it).
+            fx = base + drag(self.get_parameter('surge_linear_drag').value,
+                             self.get_parameter('surge_quadratic_drag').value, commanded_v)
+            if math.isfinite(arm) and arm > 0.0:
+                # For the steerable pair the yaw moment comes from lateral
+                # thrust at the fore-aft lever arm, not the small lateral
+                # separation used by differential mixers.  Scale w PID output
+                # and drag feedforward with the same lever so full deflection
+                # can produce the torque needed by the 6.5 t hull.
+                diff += drag(self.get_parameter('yaw_linear_drag').value,
+                             self.get_parameter('yaw_quadratic_drag').value,
+                             self.desired_w) / (2.0 * lever)
+                yaw_moment = 2.0 * lever * diff
+            else:
+                yaw_moment = 0.0
+            # Positive port yaw needs a starboard (-Y) lateral force at the aft
+            # thruster; its lateral force is Fy = -Mz / lever.
+            fy = -yaw_moment / lever
+            total, steering = allocate_steerable_pair(
+                fx, fy, max_steer, 2.0 * max_t, 2.0 * min_t,
+                preferred_sign=1.0 if commanded_v >= 0.0 else -1.0,
+                force_deadband=force_deadband,
+            )
+            each = max(min_t, min(max_t, total / 2.0))
+            left = right = each
+            if rate_limit > 0.0:
+                left = max(self._last_left - rate_limit,
+                           min(self._last_left + rate_limit, left))
+                right = max(self._last_right - rate_limit,
+                            min(self._last_right + rate_limit, right))
+                left = max(min_t, min(max_t, left))
+                right = max(min_t, min(max_t, right))
+            if steer_rate > 0.0:
+                steering = max(self._last_steer - steer_rate,
+                               min(self._last_steer + steer_rate, steering))
+                steering = max(-max_steer, min(max_steer, steering))
+            self._last_steer = steering
+            self.left_pub.publish(Float64(data=float(left)))
+            self.right_pub.publish(Float64(data=float(right)))
+            pos_msg = Float64(data=float(steering))
+            self.left_pos_pub.publish(pos_msg)
+            self.right_pos_pub.publish(pos_msg)
+            self._last_left = left
+            self._last_right = right
+            return
+
+        # Differential M5 allocation: each motor supplies half the surge drag;
+        # yaw moment is 2*b*diff.
         base += 0.5*drag(self.get_parameter('surge_linear_drag').value,
                          self.get_parameter('surge_quadratic_drag').value, commanded_v)
-        arm = self.get_parameter('thruster_half_separation').value
         if arm > 0.0:
             diff += drag(self.get_parameter('yaw_linear_drag').value,
                          self.get_parameter('yaw_quadratic_drag').value, self.desired_w)/(2*arm)
-        reverse = self.get_parameter('max_reverse_thrust').value
-        min_t = -max_t if reverse < 0 else -min(reverse, max_t)
         left = base - diff
         right = base + diff
 
@@ -281,7 +446,6 @@ class CmdVelToThruster(Node):
         left = max(min_t, min(max_t, left))
         right = max(min_t, min(max_t, right))
 
-        rate_limit = self.get_parameter('thrust_rate_limit').value
         if rate_limit > 0.0:
             left = max(self._last_left - rate_limit, min(self._last_left + rate_limit, left))
             right = max(self._last_right - rate_limit, min(self._last_right + rate_limit, right))

@@ -1,6 +1,7 @@
 """Exercise the real PID/control loop with mocked clocks and actuator publishers."""
 
 import importlib.util
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -46,7 +47,9 @@ def controller(monkeypatch):
                   steering_gain=0.0, steering_max_angle=0.35, steering_min_forward_speed=0.3,
                   max_thrust=1000.0, v_kp=0.0, v_ki=200.0, v_kd=50.0,
                   w_kp=0.0, w_ki=100.0, w_kd=20.0, cmd_timeout=0.5,
-                  odom_timeout=0.5, thrust_rate_limit=2.0, max_turn_lateral_accel=0.0)
+                  odom_timeout=0.5, thrust_rate_limit=2.0, max_turn_lateral_accel=0.0,
+                  max_steer_angle=math.pi / 4, steerable_lever_arm=3.75,
+                  steer_rate_limit=0.0, steerable_force_deadband=0.0)
     node.get_parameter = lambda name: SimpleNamespace(value=params[name])
     node._require_navigation_ready = True
     node._navigation_ready = False
@@ -55,6 +58,7 @@ def controller(monkeypatch):
     node._cmd_active = False
     node.desired_v = node.desired_w = node.actual_v = node.actual_w = 0.0
     node._last_left = node._last_right = 0.0
+    node._last_steer = 0.0
     node._last_control = FakeTime(clock.ros)
     node.left_pub = Mock()
     node.right_pub = Mock()
@@ -323,3 +327,133 @@ def test_coordinated_steering_rejects_invalid_configuration(controller):
     node.control_loop()
     assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
     assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
+
+
+def configure_steerable(node, **overrides):
+    old = node.get_parameter
+    params = {
+        'drive_mode': 'steerable_pair',
+        'max_steer_angle': math.pi / 4,
+        'steerable_lever_arm': 3.75,
+        'steer_rate_limit': 0.0,
+        'steerable_force_deadband': 0.0,
+        'v_kp': 100.0, 'v_ki': 0.0, 'v_kd': 0.0,
+        'w_kp': 1000.0, 'w_ki': 0.0, 'w_kd': 0.0,
+        'surge_linear_drag': 0.0, 'surge_quadratic_drag': 0.0,
+        'yaw_linear_drag': 0.0, 'yaw_quadratic_drag': 0.0,
+        'thrust_rate_limit': 0.0, 'max_turn_lateral_accel': 0.0,
+        'max_thrust': 5000.0, 'max_reverse_thrust': 1000.0,
+        'thruster_half_separation': 0.620265628,
+    }
+    params.update(overrides)
+    node.get_parameter = lambda name: SimpleNamespace(value=params[name]) if name in params else old(name)
+    node.drive_mode = 'steerable_pair'
+    node._last_steer = 0.0
+
+
+def test_allocate_steerable_pair_supports_reverse_and_low_speed_yaw():
+    assert thruster.allocate_steerable_pair(1000.0, 0.0, math.pi / 4, 10000.0, -2000.0) == pytest.approx((1000.0, 0.0))
+    assert thruster.allocate_steerable_pair(-1000.0, 0.0, math.pi / 4, 10000.0, -2000.0) == pytest.approx((-1000.0, 0.0))
+    # Positive port yaw needs negative lateral force at the aft thrusters.
+    total, steer = thruster.allocate_steerable_pair(1000.0, -1000.0, math.pi / 4, 10000.0, -2000.0)
+    assert steer == pytest.approx(-math.pi / 4)
+    assert total == pytest.approx(math.sqrt(2.0) * 1000.0)
+    # Zero forward speed still gets enough thrust and clamped deflection to
+    # preserve the requested lateral/yaw force.
+    total, steer = thruster.allocate_steerable_pair(0.0, -1000.0, math.pi / 4, 10000.0, -2000.0)
+    assert steer == pytest.approx(-math.pi / 4)
+    assert total == pytest.approx(1000.0 / math.sin(math.pi / 4))
+    assert total * math.sin(steer) == pytest.approx(-1000.0)
+    assert total > 0.0
+    # With significant surge demand outside the steering cone, keep the
+    # longitudinal force exact and saturate yaw deflection instead of boosting
+    # thrust enough to accelerate the hull unexpectedly.
+    total, steer = thruster.allocate_steerable_pair(
+        1000.0, -10000.0, math.pi / 4, 10000.0, -2000.0,
+        preferred_sign=1.0, force_deadband=300.0,
+    )
+    assert steer == pytest.approx(-math.pi / 4)
+    assert total == pytest.approx(1000.0 / math.cos(math.pi / 4))
+    assert total * math.cos(steer) == pytest.approx(1000.0)
+    # Small negative surge noise inside the deadband keeps the preferred
+    # forward thrust sign instead of chattering to reverse thrust.
+    total, steer = thruster.allocate_steerable_pair(
+        -100.0, -1000.0, math.pi / 4, 10000.0, -2000.0,
+        preferred_sign=1.0, force_deadband=300.0,
+    )
+    assert total > 0.0
+    assert steer < 0.0
+    total, steer = thruster.allocate_steerable_pair(
+        -100.0, -1000.0, math.pi / 4, 10000.0, -2000.0,
+        preferred_sign=-1.0, force_deadband=300.0,
+    )
+    assert total < 0.0
+    assert steer > 0.0
+    # Thrust limits are enforced.
+    total, steer = thruster.allocate_steerable_pair(20000.0, 0.0, math.pi / 4, 10000.0, -2000.0)
+    assert total == pytest.approx(10000.0)
+    total, steer = thruster.allocate_steerable_pair(-20000.0, 0.0, math.pi / 4, 10000.0, -2000.0)
+    assert total == pytest.approx(-2000.0)
+
+
+def test_steerable_pair_forward_drives_both_thrusters_equally(controller):
+    node, clock = controller
+    configure_steerable(node)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(1.0, 0.0))
+    node.control_loop()
+    left = node.left_pub.publish.call_args.args[0].data
+    right = node.right_pub.publish.call_args.args[0].data
+    assert left == pytest.approx(right)
+    assert left > 0.0
+    assert node.left_pos_pub.publish.call_args.args[0].data == pytest.approx(0.0)
+    assert node.right_pos_pub.publish.call_args.args[0].data == pytest.approx(0.0)
+
+
+def test_steerable_pair_low_speed_yaw_applies_thrust_and_same_deflection(controller):
+    node, clock = controller
+    configure_steerable(node, w_kp=2000.0)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(0.0, 0.5))
+    node.control_loop()
+    left = node.left_pub.publish.call_args.args[0].data
+    right = node.right_pub.publish.call_args.args[0].data
+    steer = node.left_pos_pub.publish.call_args.args[0].data
+    assert left == pytest.approx(right)
+    assert left > 0.0
+    assert steer == pytest.approx(node.right_pos_pub.publish.call_args.args[0].data)
+    assert -math.pi / 4 <= steer < 0.0
+
+
+def test_steerable_pair_reverse_uses_negative_thrust(controller):
+    node, clock = controller
+    configure_steerable(node, v_kp=1000.0, max_reverse_thrust=1000.0)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(-1.0, 0.0))
+    node.control_loop()
+    left = node.left_pub.publish.call_args.args[0].data
+    right = node.right_pub.publish.call_args.args[0].data
+    assert left == pytest.approx(right)
+    assert -1000.0 <= left < 0.0
+
+
+def test_steerable_pair_zero_command_publishes_zero_and_resets_steer(controller):
+    node, clock = controller
+    configure_steerable(node)
+    clock.ros = clock.steady = 0.05
+    node.ready_callback(Bool(data=True))
+    node.odom_callback(Odometry())
+    node.cmd_callback(command(0.0, 0.5))
+    node.control_loop()
+    node.cmd_callback(Twist())
+    assert node.left_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pub.publish.call_args.args[0].data == 0.0
+    assert node.left_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node.right_pos_pub.publish.call_args.args[0].data == 0.0
+    assert node._last_steer == 0.0

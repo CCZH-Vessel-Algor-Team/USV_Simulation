@@ -28,7 +28,7 @@
       <parent link="${namespace+'/'+side+'_tilt_link' if tilt_enabled else namespace+'/base_link'}"/>
       <child link="${namespace}/${side}_engine_link"/>
       <origin xyz="${'0 0 0' if tilt_enabled else str(pivot[0])+' '+str(pivot[1])+' '+str(pivot[2])}"/>
-      <axis xyz="0 0 1"/><limit lower="${-pi}" upper="${pi}" effort="1000" velocity="1"/>
+      <axis xyz="0 0 1"/><limit lower="${-float('$(arg thruster_steer_max_angle)')}" upper="$(arg thruster_steer_max_angle)" effort="1000" velocity="1"/>
     </joint>
     <link name="${namespace}/${side}_propeller_link">
       <visual name="CAD_propeller"><geometry><mesh filename="${m10_meshes}M10_${side}_propeller.dae"/></geometry></visual>
