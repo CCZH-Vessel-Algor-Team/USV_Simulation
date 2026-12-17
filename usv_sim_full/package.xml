@@ -29,6 +29,8 @@
   <depend>ros_gz_sim</depend>
   <depend>ros_gz_bridge</depend>
   <depend>ros_gz_interfaces</depend>
+  <exec_depend>usv_sim_realtime</exec_depend>
+  <exec_depend>util-linux</exec_depend>
   <depend>robot_localization</depend>
   <depend>usv_mmwave_sim</depend>
   <depend>wamv_gazebo</depend>

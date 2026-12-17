@@ -10,11 +10,15 @@
 """
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable, OpaqueFunction, ExecuteProcess
+from launch.actions import (
+    DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction, SetEnvironmentVariable,
+)
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory, get_package_prefix
 from usv_sim_full.launch_config_helpers import quiet_ros_node_kwargs
+from usv_sim_full.gazebo_runtime import reserve_gazebo_cpus, stage_realtime_world
 import os
 import shlex
 import xml.etree.ElementTree as ET
@@ -39,11 +43,17 @@ def generate_launch_description():
         default_value='false',
         description='true: Gazebo server-only with EGL offscreen rendering; no GUI'
     )
+    realtime_arg = DeclareLaunchArgument(
+        'gz_realtime_optimization',
+        default_value='true',
+        description='Use steady-clock physics pacing, CPU reservation and server-side EGL',
+    )
     
     # 获取launch配置
     world_name = LaunchConfiguration('world_name')
     verbose_launch = LaunchConfiguration('verbose_launch')
     gz_headless = LaunchConfiguration('gz_headless')
+    realtime = IfCondition(LaunchConfiguration('gz_realtime_optimization'))
 
     # 设置GZ_SIM_RESOURCE_PATH环境变量，确保能找到模型文件
     usv_sim_path = get_package_share_directory('usv_sim_full')
@@ -178,11 +188,18 @@ def generate_launch_description():
                 f"World not found: {world_file}. Available world_name values: {available_worlds}"
             )
 
+        optimize = realtime.evaluate(context)
+        affinity = context.environment.get('USV_GZ_TASKSET', '').strip()
+        if optimize:
+            world_file = stage_realtime_world(world_file)
+            if not affinity:
+                affinity = reserve_gazebo_cpus()
+
         # Separate processes avoid the combined startup's /gazebo/starting_world handshake.
         gz_commands = [['-r', '-s', world_file]]
-        if headless:
+        if headless or optimize:
             gz_commands[0].append('--headless-rendering')
-        else:
+        if not headless:
             gz_commands.append(['-g'])
         gz_environment = {
             'GZ_SIM_SYSTEM_PLUGIN_PATH': ':'.join([
@@ -195,9 +212,14 @@ def generate_launch_description():
             ]),
         }
         processes = []
+        if affinity:
+            processes.append(LogInfo(msg=f'Gazebo server CPU affinity: {affinity}'))
         for gz_args in gz_commands:
+            prefix = (
+                f'taskset -c {shlex.quote(affinity)} ' if affinity and gz_args[0] == '-r' else ''
+            )
             filtered_gz_command = (
-                'ruby "$(which gz)" sim '
+                f'{prefix}ruby "$(which gz)" sim '
                 f'{shlex.join(gz_args)} --force-version 8 '
                 '2>&1 | grep --line-buffered -vE -- '
                 '"SceneManager\\.cc:615|Could not find visual for entity: 0"; '
@@ -269,6 +291,7 @@ def generate_launch_description():
         world_name_arg,
         verbose_launch_arg,
         gz_headless_arg,
+        realtime_arg,
         set_resource_path,
         set_model_path,  # 添加GAZEBO_MODEL_PATH设置
         set_plugin_path,  # 注册仿真插件路径（launch context）

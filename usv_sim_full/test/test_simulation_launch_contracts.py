@@ -98,6 +98,7 @@ def _expected_manifest(robots):
 def test_optional_main_arguments_default_to_empty(main_launch):
     assert main_launch.context.launch_configurations['model_manifest_file'] == ''
     assert main_launch.context.launch_configurations['launch_rviz'] == ''
+    assert main_launch.context.launch_configurations['gz_realtime_optimization'] == 'true'
 
 
 def test_manifest_is_atomic_and_complete_before_node_construction(
@@ -241,6 +242,7 @@ def test_rviz_override_is_independent_of_headless(main_launch, yaml_rviz, overri
     assert len(rviz) == int(expected)
     infra = next(arguments for arguments in includes if 'world_name' in arguments)
     assert infra['gz_headless'] == headless
+    assert infra['gz_realtime_optimization'] == 'true'
 
 
 @pytest.mark.parametrize('override,later_value', [('true', 'false'), ('false', 'true')])
@@ -260,8 +262,9 @@ def test_rviz_override_uses_frozen_runtime_value(main_launch, monkeypatch, overr
     assert len(rviz) == int(override == 'true')
 
 
-@pytest.mark.parametrize('headless', [None, 'false', 'true', '0', '1', 'yes'])
-def test_headless_cli_uses_egl_and_leaves_default_gui_unchanged(monkeypatch, tmp_path, headless):
+@pytest.mark.parametrize('headless', [None, 'true', '0', 'yes'])
+@pytest.mark.parametrize('optimize', [True, False])
+def test_gazebo_runtime_options_preserve_gui(monkeypatch, tmp_path, headless, optimize):
     module = _load_launch('infra_runtime_contract', 'launch/components/infra_sim.launch.py')
     callbacks = {}
 
@@ -278,18 +281,41 @@ def test_headless_cli_uses_egl_and_leaves_default_gui_unchanged(monkeypatch, tmp
     monkeypatch.setattr(module, 'get_package_share_directory', lambda package: str(share))
     monkeypatch.setattr(module, 'get_package_prefix', lambda package: str(tmp_path / package))
     monkeypatch.setattr(module, 'ExecuteProcess', lambda **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.delenv('USV_GZ_TASKSET', raising=False)
+    staged_world = tmp_path / 'staged.sdf'
+    stages = []
+    reservations = []
+
+    def stage(path):
+        stages.append(path)
+        return str(staged_world)
+
+    def reserve():
+        reservations.append(True)
+        return '0-3'
+
+    monkeypatch.setattr(module, 'stage_realtime_world', stage)
+    monkeypatch.setattr(module, 'reserve_gazebo_cpus', reserve)
     context = _context(module, **({} if headless is None else {'gz_headless': headless}))
-    if headless is None:
-        assert context.launch_configurations['gz_headless'] == 'false'
-    processes = callbacks['launch_gazebo_with_selected_world'](context)
+    if not optimize:
+        context.launch_configurations['gz_realtime_optimization'] = 'false'
+    processes = [action for action in callbacks['launch_gazebo_with_selected_world'](context)
+                 if isinstance(action, SimpleNamespace)]
     offscreen = headless in ('true', '1', 'yes')
     assert len(processes) == (1 if offscreen else 2)
     commands = []
     for process in processes:
         assert process.cmd[:2] == ['bash', '-lc']
         commands.append(shlex.split(process.cmd[2].split('2>&1 |', 1)[0]))
-    server_args = ['-r', '-s', str(world)] + (['--headless-rendering'] if offscreen else [])
-    assert commands[0] == ['ruby', '$(which gz)', 'sim', *server_args, '--force-version', '8']
+    assert stages == ([str(world)] if optimize else [])
+    assert reservations == ([True] if optimize else [])
+    server_args = ['-r', '-s', str(staged_world if optimize else world)]
+    if offscreen or optimize:
+        server_args.append('--headless-rendering')
+    prefix = ['taskset', '-c', '0-3'] if optimize else []
+    assert commands[0] == [
+        *prefix, 'ruby', '$(which gz)', 'sim', *server_args, '--force-version', '8',
+    ]
     if not offscreen:
         assert commands[1] == ['ruby', '$(which gz)', 'sim', '-g', '--force-version', '8']
 

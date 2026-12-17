@@ -144,6 +144,12 @@ PoseWithCovarianceStamped；两条路径均拒绝非法坐标系与非有限值�
 Gazebo 服务器与GUI分别启动，避免合并启动时等待GUI握手；世界文件、物理步长和实时倍率保持配置原值。
 `gz_headless:=true` 只启动服务器，传感器仍按配置运行。关闭GUI不会停止仿真服务器，应结束整个launch会话。
 
+Gazebo Harmonic 的实时优化默认启用：在 Linux 启动亲和性允许且至少有四个物理核可用时，给 Gazebo server 预留两个物理核（同核 SMT 线程一起分配），GUI 和后续启动的 ROS 进程使用其余核心。server 使用 EGL 进行传感器渲染，Gazebo GUI 和 RViz 的开关各自独立。已有世界系统插件且配置为 `real_time_factor=1` 的场景，使用 `usv_sim_realtime` 插件按单调时钟调度实际物理步进；物理步长、模型和传感器时间戳保持原义。
+
+- `gz_realtime_optimization:=false` 可在 `main.launch.py` 或 `usv_bringup` 的仿真入口关闭这组优化。原有 `gz_headless:=true` 仍会使用 EGL；排查 EGL 驱动问题时也应使用 `gz_headless:=false`。
+- `USV_GZ_TASKSET` 可用 Linux CPU 编号列表（如 `0-3`）手工指定 server 的亲和性，优先于自动预留。手工指定只绑定 server；不分配其他进程的核心。
+- ROS 2 Humble 工作区需要安装 Gazebo Harmonic 开发库（Ubuntu 软件包 `libgz-sim8-dev`、`libgz-plugin2-dev`）并构建 `usv_sim_realtime`、`usv_sim_full`。RTF 受场景和主机负载影响；比较时用相同场景、相同 GUI/节点开关，单实例运行，并用 `/world/<world_name>/stats` 的仿真时间增量除以真实时间增量。
+
 动态目标船直接启动实际 `parameter_bridge` 可执行文件并持有其子进程句柄。
 删除确认后同步退休控制发布器，以 SIGINT / SIGTERM / SIGKILL 逐级停止 bridge，每级最多等待 2 秒回收；
 失败的发布器或进程句柄保留重试，单船失败不影响其他船清理，零活动船时仍定时重试，退出时再清理。

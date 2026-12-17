@@ -187,6 +187,7 @@ def launch_setup(context, *args, **kwargs):
     launch_rviz_s = LaunchConfiguration('launch_rviz').perform(context).strip()
     verbose_s = LaunchConfiguration('verbose_launch').perform(context)
     gz_headless_s = LaunchConfiguration('gz_headless').perform(context)
+    gz_realtime_optimization = LaunchConfiguration('gz_realtime_optimization').perform(context)
     use_sim_time = LaunchConfiguration('use_sim_time')
     external_localization_s = LaunchConfiguration('external_localization').perform(context)
     external_localization = IfCondition(external_localization_s).evaluate(context)
@@ -346,6 +347,7 @@ def launch_setup(context, *args, **kwargs):
             'world_name': world_name,
             'verbose_launch': verbose_s,
             'gz_headless': gz_headless_s,
+            'gz_realtime_optimization': gz_realtime_optimization,
         }.items()
     )
 
@@ -817,6 +819,11 @@ def generate_launch_description():
             'gz_headless',
             default_value='false',
             description='true: Gazebo server-only with EGL offscreen rendering; no GUI'
+        ),
+        DeclareLaunchArgument(
+            'gz_realtime_optimization',
+            default_value='true',
+            description='Use steady-clock physics pacing, CPU reservation and server-side EGL',
         ),
         DeclareLaunchArgument(
             'enable_dynamic_buoy_manager',
