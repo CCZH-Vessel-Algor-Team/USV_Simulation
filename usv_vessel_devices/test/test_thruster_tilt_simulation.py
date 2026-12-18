@@ -71,6 +71,11 @@ def test_real_outboard_tilt_propulsion_pause_reset_and_isolation(tmp_path, monke
         path = Path(session.compile_xacro_to_urdf(
             None, effective, str(tmp_path), urdf_filename=ns + '.urdf', multi_vehicle_session=True))
         robot = ET.parse(path).getroot()
+        steering = [plugin for plugin in robot.findall('gazebo/plugin')
+                    if plugin.get('name') == 'gz::sim::systems::JointPositionController'
+                    and 'chassis_engine_joint' in plugin.findtext('joint_name', '')]
+        assert not steering  # ThrusterTilt owns both steering joints on this M5.
+        assert float(robot.findtext('gazebo/plugin/ros_azimuth_rate')) == 1.2
         # Fix the real boat to a test stand. Preserve actual outboard meshes,
         # masses, steering, propellers and tilt controls; no hydrodynamic loads.
         allowed = {'usv_vessel_devices::ThrusterTilt', 'gz::sim::systems::Thruster',
@@ -91,9 +96,9 @@ def test_real_outboard_tilt_propulsion_pause_reset_and_isolation(tmp_path, monke
         model.set('name', ns)
         ET.SubElement(model, 'pose').text = f'{i * 20} 0 0 0 0 0'
         root.find('world').append(model)
+        # The four ROS commands must work even without a Gazebo command bridge.
         bridge_config.extend(b for b in session.generate_bridge_config(effective)
-                             if b['ros_type_name'] == 'sensor_msgs/msg/JointState'
-                             or '/thrusters/' in b['ros_topic_name'])
+                             if b['ros_type_name'] == 'sensor_msgs/msg/JointState')
     world = tmp_path / 'tilt_test.sdf'
     ET.ElementTree(root).write(world)
     bridge_file = tmp_path / 'bridge.yaml'
@@ -231,9 +236,7 @@ def test_real_outboard_tilt_propulsion_pause_reset_and_isolation(tmp_path, monke
                     math.pi, float('nan'), float('inf')):
             assert not call('left', bad).success
         thrust['left'].publish(Float64(data=900.0))
-        sample = state()
-        wait(lambda: state() is not sample)
-        assert state().applied_thrust[0] == 900 and native_speed['left'] > 0
+        wait(lambda: state().applied_thrust[0] == 900 and native_speed['left'] > 0, .5)
         assert physics['usv_1'][2] == 0.0 and physics['usv_1'][3] == 0.0
 
         assert call('left', 0.0).success

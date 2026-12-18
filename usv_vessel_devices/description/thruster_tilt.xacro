@@ -31,16 +31,22 @@
       <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
         <joint_name>${ns}/${side}_chassis_engine_joint</joint_name>
         <use_velocity_commands>true</use_velocity_commands>
+        <!-- Match the original M5 steering servo and allocator (rad/s). -->
+        <cmd_max>1.2</cmd_max>
+        <cmd_min>-1.2</cmd_min>
         <topic>${ns}/thrusters/${side}/pos</topic>
         <name>${side}</name>
       </plugin>
     </gazebo>
   </xacro:macro>
 
-  <xacro:macro name="thruster_tilt_control" params="ns cfg propeller_diameter:=0.2">
+  <xacro:macro name="thruster_tilt_control" params="ns cfg propeller_diameter:=0.2 ros_azimuth_rate:=0.0">
     <gazebo>
       <plugin filename="libThrusterTilt.so" name="usv_vessel_devices::ThrusterTilt">
         <namespace>${ns}</namespace>
+        <xacro:if value="${ros_azimuth_rate > 0.0}">
+          <ros_azimuth_rate>${ros_azimuth_rate}</ros_azimuth_rate>
+        </xacro:if>
         <max_angle>${cfg['thruster_tilt_max_angle']}</max_angle>
         <speed>${cfg['thruster_tilt_speed']}</speed>
       <tolerance>${cfg['thruster_tilt_tolerance']}</tolerance>

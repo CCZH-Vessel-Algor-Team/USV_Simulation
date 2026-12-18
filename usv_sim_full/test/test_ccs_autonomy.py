@@ -27,7 +27,24 @@ def test_real_three_sensor_template_keeps_displays_and_adds_managed_controls():
     result = configure_autonomy_panel(original, 'test_boat')
     assert original == before
     displays = result['Visualization Manager']['Displays']
-    assert displays[:-2] == original['Visualization Manager']['Displays']
+    previews = {'Draft Route (waypoints, not planned)', 'HOLD Region (inner / outer)'}
+    base = [d for d in original['Visualization Manager']['Displays'] if d.get('Name') not in previews]
+    assert displays[:len(base)] == base
+    managed = {d['Name']: d for d in displays[len(base):]}
+    planning = managed['靠离泊规划障碍（规划输入）']
+    assert planning['Enabled'] is True and planning['Value'] is True
+    assert planning['Topic']['Value'] == '/test_boat/docking/planning_map'
+    assert planning['Topic']['Durability Policy'] == 'Transient Local'
+    assert planning['Color Scheme'] == 'costmap'
+    assert managed['靠离泊雷达障碍（感知对照）']['Enabled'] is False
+    assert managed['靠离泊雷达障碍（感知对照）']['Topic']['Value'] == '/test_boat/docking/perception_map'
+    for name, topic in (('靠泊规划路径', '/test_boat/docking/path'),
+                        ('靠泊参考轨迹', '/test_boat/docking/trajectory'),
+                        ('离泊规划路径', '/test_boat/undocking/path'),
+                        ('离泊参考轨迹', '/test_boat/undocking/trajectory')):
+        assert managed[name]['Class'] == 'rviz_default_plugins/Path'
+        assert managed[name]['Topic']['Value'] == topic
+        assert managed[name]['Topic']['Durability Policy'] == 'Transient Local'
     assert displays[-2]['Class'] == 'rviz_default_plugins/MarkerArray'
     assert displays[-2]['Enabled'] is True
     assert displays[-2]['Topic']['Value'] == '/test_boat/autonomy/draft_route'

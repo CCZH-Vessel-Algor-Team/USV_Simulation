@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import json
 from time import monotonic
 
 import rclpy
@@ -76,6 +77,7 @@ class CmdVelToThruster(Node):
         self._managed_deadline = float('-inf')
         self._managed_retired_boots = set()
         self._managed_identity = None
+        self._berthing_output = None
         self._navigation_ready = False
         self._ready_stamp = None
 
@@ -94,7 +96,22 @@ class CmdVelToThruster(Node):
 
         self.cmd_sub = None
         if self._managed_output:
-            from usv_interfaces.msg import ActuatorCommand
+            from usv_interfaces.msg import ActuatorCommand, AutonomyState, GateState, MotionPermit
+            from std_msgs.msg import String
+            from usv_sim_full.berthing_output import BerthingOutput
+            self._berthing_output = BerthingOutput(monotonic)
+            self.create_subscription(AutonomyState, f'/{self.namespace}/autonomy/state',
+                lambda m: self.berthing_state(m), 1)
+            self.create_subscription(MotionPermit, f'/{self.namespace}/autonomy/permit',
+                lambda m: self.berthing_permit(m), 1)
+            self.create_subscription(GateState, f'/{self.namespace}/autonomy/gate_state',
+                lambda m: self.berthing_gate(m), 1)
+            for mode in ('DOCK', 'UNDOCK'):
+                operation = mode.lower() + 'ing'
+                self.create_subscription(String, f'/{self.namespace}/{operation}_bridge/status',
+                    lambda m, kind=mode: self.berthing_backend(kind, m), 10)
+                self.create_subscription(String, f'/{self.namespace}/autonomy/{operation}/command',
+                    lambda m, kind=mode: self.berthing_backend(kind, m, command=True), 1)
             self.cmd_sub = self.create_subscription(
                 ActuatorCommand, f'/{self.namespace}/control/actuator_command',
                 self.managed_callback, 1)
@@ -185,6 +202,44 @@ class CmdVelToThruster(Node):
         self._cmd_stamp = monotonic()
         self._cmd_active = True
 
+    def berthing_fresh(self, msg, ttl):
+        age = (self.get_clock().now().nanoseconds * 1e-9
+               - msg.header.stamp.sec - msg.header.stamp.nanosec * 1e-9)
+        return ttl - max(0., age) if math.isfinite(age) and -.05 <= age < ttl else 0.
+
+    def berthing_state(self, msg):
+        ttl = self.berthing_fresh(msg, .5)
+        if ttl:
+            self._berthing_output.update('state', dict(boot=msg.boot_id,
+                execution=msg.execution_id, attempt=msg.attempt_id, epoch=msg.epoch,
+                mode=msg.mode, runnable=msg.user_intent == 'RUN' and not msg.blockers
+                    and msg.phase == 'ACTIVE'), ttl)
+
+    def berthing_permit(self, msg):
+        ttl = self.berthing_fresh(msg, min(.5, msg.valid_for.sec + msg.valid_for.nanosec * 1e-9))
+        if ttl:
+            self._berthing_output.update('permit', dict(boot=msg.boot_id,
+                execution=msg.execution_id, attempt=msg.attempt_id, epoch=msg.epoch,
+                gate_boot=msg.gate_boot_id, revision=msg.revision, active=msg.active, cap=msg.max_speed), ttl)
+
+    def berthing_gate(self, msg):
+        ttl = self.berthing_fresh(msg, .3)
+        if ttl:
+            self._berthing_output.update('gate', dict(boot=msg.boot_id,
+                permit_boot=msg.permit_boot_id, revision=msg.permit_revision,
+                epoch=msg.epoch, permitted=msg.permitted), ttl)
+
+    def berthing_backend(self, mode, msg, command=False):
+        try:
+            data = json.loads(msg.data)
+        except (TypeError, ValueError):
+            return
+        if isinstance(data, dict):
+            key = mode.lower() + '_command' if command else mode
+            self._berthing_output.update(key, data, .15 if command else .5)
+            if command and self._berthing_output.mode() == mode:
+                self.control_loop()
+
     def managed_callback(self, msg):
         age = (self.get_clock().now().nanoseconds * 1e-9
                - msg.header.stamp.sec - msg.header.stamp.nanosec * 1e-9)
@@ -209,6 +264,12 @@ class CmdVelToThruster(Node):
         self._managed_sequence = msg.sequence
         self._managed_intent, self._managed_received = msg.intent, monotonic()
         self._managed_deadline = monotonic() + min(ttl, 0.3) - max(age, 0.0)
+        if getattr(self, '_berthing_output', None) is not None:
+            self._berthing_output.update('command', dict(boot=msg.boot_id,
+                execution=msg.execution_id, attempt=msg.attempt_id, epoch=msg.epoch, intent=msg.intent),
+                min(ttl, .3) - max(age, 0.))
+            if self._berthing_output.mode() in ('DOCK', 'UNDOCK'):
+                return  # Final output is selected in the steady-clock control loop.
         if msg.intent != msg.VELOCITY_CONTROL:
             # Simulated autonomous channel only. Real FCU input arbitration must
             # disable this channel rather than compete with manual thrust topics.
@@ -233,7 +294,9 @@ class CmdVelToThruster(Node):
         return ready
 
     def ready_callback(self, msg):
-        if not msg.data or not self._navigation_ready_ok():
+        berthing = (getattr(self, '_berthing_output', None) is not None
+                    and self._berthing_output.mode() in ('DOCK', 'UNDOCK'))
+        if not msg.data or (not berthing and not self._navigation_ready_ok()):
             self._publish_zero_thrust()
         self._navigation_ready = msg.data
         self._ready_stamp = monotonic()
@@ -264,6 +327,7 @@ class CmdVelToThruster(Node):
             return
         self.actual_v = msg.twist.twist.linear.x
         self.actual_w = msg.twist.twist.angular.z
+        self.actual_speed = math.hypot(twist.linear.x, twist.linear.y)
         self._odom_stamp = monotonic()
 
     def control_loop(self):
@@ -273,6 +337,20 @@ class CmdVelToThruster(Node):
         dt = max(dt, 0.001)
 
         max_t = self.get_parameter('max_thrust').value
+        if getattr(self, '_berthing_output', None) is not None:
+            values = self._berthing_output.output(getattr(self, 'actual_speed', float('inf')), max_t)
+            if values is not None:
+                if (self._odom_stamp is None or monotonic() - self._odom_stamp > .5
+                        or not (not self._require_navigation_ready or
+                            self._navigation_ready and self._ready_stamp is not None
+                            and monotonic() - self._ready_stamp <= 1.5)):
+                    values = (0., 0., 0., 0.)
+                if self._cmd_active:
+                    self._publish_zero_thrust()  # Reset an old navigation PID once.
+                for publisher, value in zip((self.left_pub, self.left_pos_pub,
+                                            self.right_pub, self.right_pos_pub), values):
+                    publisher.publish(Float64(data=float(value)))
+                return
 
         v_kp = self.get_parameter('v_kp').value
         v_ki = self.get_parameter('v_ki').value

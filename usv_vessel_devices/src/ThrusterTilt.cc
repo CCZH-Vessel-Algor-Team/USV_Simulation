@@ -52,6 +52,8 @@ class ThrusterTilt final : public gz::sim::System,
     gz::sim::Entity joint{gz::sim::kNullEntity}, propJoint{gz::sim::kNullEntity};
     gz::sim::Entity propLink{gz::sim::kNullEntity}, engineLink{gz::sim::kNullEntity};
     gz::sim::Entity tiltLink{gz::sim::kNullEntity};
+    gz::sim::Entity steeringJoint{gz::sim::kNullEntity};
+    double steeringTarget{0.0};
     gz::transport::Node::Publisher output, speedOutput;
     double position{std::numeric_limits<double>::quiet_NaN()};
     double velocity{std::numeric_limits<double>::quiet_NaN()};
@@ -92,7 +94,9 @@ public:
       effortLimit_ = sdf->Get<double>("effort", 10000.0).first;
       fluidLevel_ = sdf->Get<double>("fluid_level", 0.0).first;
       diameter_ = sdf->Get<double>("propeller_diameter", 0.2).first;
+      rosAzimuthRate_ = sdf->Get<double>("ros_azimuth_rate", 0.0).first;
       if (!ValidTiltLimit(upper_) ||
+        !std::isfinite(rosAzimuthRate_) || rosAzimuthRate_ < 0.0 ||
         !std::isfinite(speed_) || speed_ <= 0.0 ||
         !std::isfinite(tolerance_) || tolerance_ <= 0.0 || tolerance_ >= upper_ ||
         !std::isfinite(effortLimit_) || effortLimit_ <= 0.0 ||
@@ -116,12 +120,34 @@ public:
         auto &side = sides_[i];
         side.name = names[i];
         side.jointName = ns_ + "/" + side.name + "_tilt_joint";
-        side.inputTopic = "/" + ns_ + "/thrusters/" + side.name + "/thrust";
+        const auto base = "/" + ns_ + "/thrusters/" + side.name;
         side.output = transport_.Advertise<gz::msgs::Double>(
           "/" + ns_ + "/devices/thrusters/" + side.name + "/thrust_applied");
         side.speedOutput = transport_.Advertise<gz::msgs::Double>(
           "/" + ns_ + "/devices/thrusters/" + side.name + "/thrust_applied/ang_vel");
-        if (!side.output || !side.speedOutput || !transport_.Subscribe(side.inputTopic,
+        if (!side.output || !side.speedOutput)
+          throw std::runtime_error("could not create thruster tilt transport endpoints");
+        if (rosAzimuthRate_ > 0.0)
+        {
+          // Use the plugin's ROS executor for both axes. The Gazebo transport
+          // receive queue can lag by seconds under full sensor load.
+          for (bool steering : {false, true})
+          {
+            subscriptions_.push_back(node_->create_subscription<std_msgs::msg::Float64>(
+              base + (steering ? "/pos" : "/thrust"), rclcpp::QoS(1),
+              [this, i, steering](const std_msgs::msg::Float64 &message)
+              {
+                std::lock_guard<std::mutex> lock(mutex_);
+                const double value = std::isfinite(message.data) ? message.data : 0.0;
+                if (steering) sides_[i].steeringTarget = value;
+                else sides_[i].command = std::clamp(value, -1000.0, 8529.75);
+              }));
+          }
+        }
+        else
+        {
+          side.inputTopic = base + "/thrust";
+          if (!transport_.Subscribe(side.inputTopic,
             std::function<void(const gz::msgs::Double &)>([this, i](const gz::msgs::Double &message)
             {
               std::lock_guard<std::mutex> lock(mutex_);
@@ -129,7 +155,8 @@ public:
               sides_[i].command = std::isfinite(message.data()) ?
                 std::clamp(message.data(), -1000.0, 8529.75) : 0.0;
             })))
-          throw std::runtime_error("could not create thruster tilt transport endpoints");
+            throw std::runtime_error("could not subscribe to thruster command");
+        }
         CreateCommands(side.name, {i});
       }
       CreateCommands("both", {0, 1});
@@ -178,6 +205,8 @@ public:
       if (side.tiltLink == gz::sim::kNullEntity)
         side.tiltLink = model_.LinkByName(ecm, ns_ + "/" + side.name + "_tilt_link");
       ReadFeedback(side, ecm, info.paused);
+      if (rosAzimuthRate_ > 0.0 && !info.paused)
+        UpdateSteering(side, info, ecm);
       if (!info.paused) UpdatePropulsion(side, info, ecm);
       SendThrust(side, info.simTime);
       if (side.ready && !info.paused)
@@ -202,7 +231,7 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto &side : sides_)
     {
-      side.target = side.command = 0.0;
+      side.target = side.command = side.steeringTarget = 0.0;
       side.referenceInitialized = false;
       side.reference = side.referenceVelocity = side.integral = 0.0;
       side.immersion = side.waterThrust = side.effort = side.propSpeed = 0.0;
@@ -219,6 +248,24 @@ private:
   {
     std::lock_guard<std::mutex> lock(mutex_);
     wavefield_.Load(message, simTime_, gz::math::Vector3d::Zero);
+  }
+
+  void UpdateSteering(Outboard &side, const gz::sim::UpdateInfo &info,
+    gz::sim::EntityComponentManager &ecm)
+  {
+    if (side.steeringJoint == gz::sim::kNullEntity)
+    {
+      side.steeringJoint = model_.JointByName(ecm, ns_ + "/" + side.name + "_chassis_engine_joint");
+      if (side.steeringJoint == gz::sim::kNullEntity) return;
+      gz::sim::Joint(side.steeringJoint).EnablePositionCheck(ecm);
+    }
+    auto joint = gz::sim::Joint(side.steeringJoint);
+    const auto angle = joint.Position(ecm);
+    const double dt = std::chrono::duration<double>(info.dt).count();
+    // Same velocity-mode position servo as JointPositionController.
+    const double rate = angle && !angle->empty() && std::isfinite(angle->front()) && dt > 0.0 ?
+      (side.steeringTarget - angle->front()) / dt : 0.0;
+    joint.SetVelocity(ecm, {std::clamp(rate, -rosAzimuthRate_, rosAzimuthRate_)});
   }
 
   void UpdatePropulsion(Outboard &side, const gz::sim::UpdateInfo &info,
@@ -412,6 +459,7 @@ private:
   std::array<Outboard, 2> sides_;
   double upper_{kMaxThrusterTiltAngle}, speed_{0.25}, tolerance_{0.005};
   double effortLimit_{10000.0}, fluidLevel_{0.0}, diameter_{0.2};
+  double rosAzimuthRate_{0.0};
   double simTime_{0.0}, waveStartTime_{-1.0};
   vrx::Wavefield wavefield_;
   int64_t simNanos_{0};

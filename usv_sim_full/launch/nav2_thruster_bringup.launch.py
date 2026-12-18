@@ -203,6 +203,7 @@ def generate_launch_description():
                 launch_arguments={
                     'namespace': resolved_ns, 'nav2_params': tmp_file.name,
                     'use_sim_time': resolved_use_sim_time, 'simulation_thrusters': 'true',
+                    'launch_berthing': 'true',
                     'thruster_params': resolved_control_params_file,
                     **authority,
                     'left_crossing_stand_on': LaunchConfiguration('left_crossing_stand_on', default='false').perform(context),

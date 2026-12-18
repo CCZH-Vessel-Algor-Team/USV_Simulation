@@ -396,3 +396,52 @@ def test_managed_output_cannot_bypass_live_localization_readiness(controller, fa
     node.managed_callback(msg)
     node.control_loop()
     assert node._cmd_active and node._v_pid.integral > 0.0
+
+
+@pytest.mark.parametrize('mode', ['DOCK', 'UNDOCK'])
+def test_managed_berthing_callback_chain_uses_current_candidate_and_revokes(controller, mode):
+    import json
+    from usv_sim_full.berthing_output import BerthingOutput
+    from usv_interfaces.msg import ActuatorCommand, AutonomyState, GateState, MotionPermit
+    from std_msgs.msg import String
+    node, clock = controller
+    node._managed_output = True
+    node._managed_boot, node._managed_sequence = None, -1
+    node._berthing_output = BerthingOutput(lambda: clock.steady)
+    state = AutonomyState()
+    state.boot_id, state.execution_id, state.attempt_id = 'coordinator', 'run', 'attempt'
+    state.epoch, state.mode, state.phase, state.user_intent = 1, mode, 'ACTIVE', 'RUN'
+    permit = MotionPermit()
+    permit.boot_id, permit.gate_boot_id = 'coordinator', 'gate'
+    permit.execution_id, permit.attempt_id, permit.epoch = 'run', 'attempt', 1
+    permit.revision, permit.active, permit.max_speed = 2, True, 1.
+    permit.valid_for.nanosec = 500000000
+    gate = GateState()
+    gate.boot_id, gate.permit_boot_id = 'gate', 'coordinator'
+    gate.permit_revision, gate.epoch, gate.permitted = 2, 1, True
+    command = ActuatorCommand()
+    command.boot_id, command.execution_id, command.attempt_id, command.epoch = 'gate', 'run', 'attempt', 1
+    command.intent, command.sequence, command.valid_for.nanosec = command.NEUTRAL, 1, 200000000
+    node.berthing_state(state)
+    node.berthing_permit(permit)
+    node.berthing_gate(gate)
+    node.managed_callback(command)
+    node.berthing_backend(mode, String(data=json.dumps(dict(task_id='run', goal_active=True,
+        inputs_ready=True, arbiter=dict(state='RUNNING', values=[10., .2, 20., -.2])))))
+    node.odom_callback(Odometry())
+    node.control_loop()
+    publishers = (node.left_pub, node.left_pos_pub, node.right_pub, node.right_pos_pub)
+    assert [p.publish.call_args.args[0].data for p in publishers] == [10., .2, 20., -.2]
+    # A localization readiness renewal must not insert zero pulses during docking.
+    calls = node.left_pub.publish.call_count
+    node.ready_callback(Bool(data=True))
+    assert node.left_pub.publish.call_count == calls
+    permit.active = False
+    permit.revision += 1
+    node.berthing_permit(permit)
+    node.control_loop()
+    assert [p.publish.call_args.args[0].data for p in publishers] == [0.] * 4
+    # Neither a current-looking candidate nor an old command can restore permission.
+    node.managed_callback(command)
+    node.control_loop()
+    assert [p.publish.call_args.args[0].data for p in publishers] == [0.] * 4

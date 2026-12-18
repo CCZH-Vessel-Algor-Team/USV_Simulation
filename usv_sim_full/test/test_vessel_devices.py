@@ -196,7 +196,9 @@ def test_tilt_is_opt_in_and_preserves_lowered_geometry_and_steering(device_share
     assert not new_plugins
     old_steering = disabled.findall("gazebo/plugin[@name='gz::sim::systems::JointPositionController']")
     new_steering = enabled.findall("gazebo/plugin[@name='gz::sim::systems::JointPositionController']")
-    assert list(map(canonical, old_steering)) == list(map(canonical, new_steering))
+    assert [canonical(p) for p in old_steering if p.findtext('joint_name') not in steering_names] == [
+        canonical(p) for p in new_steering]
+    assert float(enabled.findtext('gazebo/plugin/ros_azimuth_rate')) == 1.2
     assert len(enabled.findall("gazebo/plugin[@name='usv_vessel_devices::ThrusterTilt']")) == 1
     converted = subprocess.run(['gz', 'sdf', '-p', enabled_path],
                                capture_output=True, text=True, check=True)

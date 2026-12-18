@@ -31,9 +31,7 @@
   </xacro:unless>
   <xacro:if value="${tilt_enabled}">
     <xacro:include filename="$(find usv_vessel_devices)/description/thruster_tilt.xacro"/>
-    <xacro:tilting_thruster_dynamics ns="${namespace}" side="left"/>
-    <xacro:tilting_thruster_dynamics ns="${namespace}" side="right"/>
-    <xacro:thruster_tilt_control ns="${namespace}" cfg="${tilt_cfg}"/>
+    <xacro:thruster_tilt_control ns="${namespace}" cfg="${tilt_cfg}" ros_azimuth_rate="1.2"/>
   </xacro:if>
 
 </robot>
