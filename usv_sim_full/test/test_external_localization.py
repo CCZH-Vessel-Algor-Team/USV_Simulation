@@ -135,6 +135,19 @@ def test_robot_bridge_isolation_and_truth_draft(launches, monkeypatch, robot_nam
 
 
 @pytest.mark.parametrize("external", ["false", "true"])
+def test_native_hitl_mode_skips_robot_ros_bridge_stack(launches, monkeypatch, external):
+    description, callbacks = _robot_description(launches["robot"], monkeypatch)
+    context = _context(
+        description,
+        robot_name="usv_1",
+        bridge_config_path="/not-read/bridge.yaml",
+        external_localization=external,
+        enable_ros_bridges="false",
+    )
+    assert callbacks["launch_unnamespaced_gz_ros_stack"](context) == []
+
+
+@pytest.mark.parametrize("external", ["false", "true"])
 @pytest.mark.parametrize("enabled", ["false", "true"])
 def test_external_mode_wins_over_legacy_robot_localization(
     launches, monkeypatch, capsys, external, enabled
@@ -189,6 +202,7 @@ def test_main_propagation_ownership_and_mmwave_mounts(
     monkeypatch.setattr(main, "session_manager_executable_path", lambda: "/not-executed/session_manager")
     monkeypatch.setattr(main.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=json.dumps(session)))
     monkeypatch.setattr(main, "_append_displays_to_rviz_config", lambda *args: None)
+    monkeypatch.setattr(main, "_append_history_displays", lambda *args: None)
     monkeypatch.setattr(main, "load_mmwave_sensor_defaults", lambda *args: {})
     monkeypatch.setattr(main, "load_mmwave_cluster_defaults", lambda *args: {})
     context = _context(

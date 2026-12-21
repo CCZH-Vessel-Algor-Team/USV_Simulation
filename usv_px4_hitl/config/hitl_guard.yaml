@@ -1,0 +1,9 @@
+# HITL thrust guard defaults; topics must be supplied by the robot configuration.
+ros_domain: 62
+mavlink_source: ""
+sensor_health: ""
+fcu_system: 1
+fcu_component: 1
+command_timeout_ms: 200
+heartbeat_timeout_ms: 1500
+sensor_timeout_ms: 200

@@ -1,0 +1,13 @@
+std_msgs/Header header
+uint64 authorization_generation
+uint64 session_id
+bool authorized
+bool armed
+bool hil
+bool sensors_healthy
+bool sim_advancing
+bool physics_ready
+int64 sim_time_ns
+float64 left_force
+float64 right_force
+string reason

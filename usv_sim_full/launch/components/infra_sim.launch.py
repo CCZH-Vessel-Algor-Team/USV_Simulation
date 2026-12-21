@@ -15,9 +15,33 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory, get_package_prefix
 from usv_sim_full.launch_config_helpers import quiet_ros_node_kwargs
+import atexit
 import os
+from pathlib import Path
 import shlex
+import tempfile
 import xml.etree.ElementTree as ET
+
+
+def _stage_hitl_paced_world(world_file):
+    """Keep the original world and step size; replace only the wall-clock scheduler."""
+    plugin = Path(get_package_prefix('usv_px4_hitl')) / 'lib' / 'libHitlRealtimePacer.so'
+    if not plugin.is_file():
+        raise FileNotFoundError(f'HITL pacing plugin not built: {plugin}')
+    tree = ET.parse(world_file)
+    world = tree.getroot().find('world')
+    if world is None or world.find('physics/real_time_factor') is None:
+        raise ValueError(f'HITL pacing needs explicit world physics in {world_file}')
+    world.find('physics/real_time_factor').text = '0'
+    ET.SubElement(world, 'plugin', {
+        'filename': str(plugin),
+        'name': 'usv_px4_hitl::HitlRealtimePacer',
+    })
+    stage = tempfile.TemporaryDirectory(prefix='usv_hitl_world_')
+    atexit.register(stage.cleanup)
+    path = Path(stage.name) / Path(world_file).name
+    tree.write(path, encoding='utf-8', xml_declaration=True)
+    return str(path)
 
 
 def generate_launch_description():
@@ -39,11 +63,19 @@ def generate_launch_description():
         default_value='false',
         description='true: Gazebo server-only with EGL offscreen rendering; no GUI'
     )
+
+    enable_ros_bridges_arg = DeclareLaunchArgument(
+        'enable_ros_bridges',
+        default_value='true',
+        description='true: start simulation-side ROS-Gazebo bridges; false: Gazebo-only native I/O'
+    )
+
     
     # 获取launch配置
     world_name = LaunchConfiguration('world_name')
     verbose_launch = LaunchConfiguration('verbose_launch')
     gz_headless = LaunchConfiguration('gz_headless')
+    enable_ros_bridges = LaunchConfiguration('enable_ros_bridges')
 
     # 设置GZ_SIM_RESOURCE_PATH环境变量，确保能找到模型文件
     usv_sim_path = get_package_share_directory('usv_sim_full')
@@ -178,6 +210,10 @@ def generate_launch_description():
                 f"World not found: {world_file}. Available world_name values: {available_worlds}"
             )
 
+        paced = LaunchConfiguration('hitl_realtime_pacing', default='false').perform(context) == 'true'
+        if paced:
+            world_file = _stage_hitl_paced_world(world_file)
+
         # Separate processes avoid the combined startup's /gazebo/starting_world handshake.
         gz_commands = [['-r', '-s', world_file]]
         if headless:
@@ -195,22 +231,32 @@ def generate_launch_description():
             ]),
         }
         processes = []
+        direct_gazebo = paced or enable_ros_bridges.perform(context).strip().lower() not in (
+            'true', '1', 'yes')
+        server_affinity = os.environ.get('USV_GZ_TASKSET', '').strip()
         for gz_args in gz_commands:
-            filtered_gz_command = (
-                'ruby "$(which gz)" sim '
-                f'{shlex.join(gz_args)} --force-version 8 '
-                '2>&1 | grep --line-buffered -vE -- '
-                '"SceneManager\\.cc:615|Could not find visual for entity: 0"; '
-                'gz_status=${PIPESTATUS[0]}; exit "$gz_status"'
-            )
+            gz_command = f'ruby "$(which gz)" sim {shlex.join(gz_args)} --force-version 8'
+            if server_affinity and gz_args != ['-g']:
+                gz_command = f'taskset -c {shlex.quote(server_affinity)} ' + gz_command
+            if direct_gazebo:
+                # USB loss shuts down launch programmatically; let SIGINT reach Gazebo directly.
+                gz_command = 'exec ' + gz_command
+            else:
+                gz_command += (
+                    ' 2>&1 | grep --line-buffered -vE -- '
+                    '"SceneManager\\.cc:615|Could not find visual for entity: 0"; '
+                    'gz_status=${PIPESTATUS[0]}; exit "$gz_status"'
+                )
             processes.append(ExecuteProcess(
-                cmd=['bash', '-lc', filtered_gz_command],
+                cmd=['bash', '-lc', gz_command],
                 output='screen',
                 additional_env=gz_environment,
             ))
         return processes
     
     def launch_global_bridge(context, *args, **kwargs):
+        if enable_ros_bridges.perform(context).strip().lower() not in ('true', '1', 'yes'):
+            return []
         v = verbose_launch.perform(context)
         kw = quiet_ros_node_kwargs(v)
         return [
@@ -219,13 +265,16 @@ def generate_launch_description():
                 executable='parameter_bridge',
                 name='global_bridge',
                 parameters=[{
-                    'config_file': os.path.join(get_package_share_directory('usv_sim_full'), 'config', 'global_bridge.yaml')
+                    'config_file': os.path.join(
+                        get_package_share_directory('usv_sim_full'), 'config', 'global_bridge.yaml')
                 }],
                 **kw,
             )
         ]
 
     def launch_sun_light_bridge(context, *args, **kwargs):
+        if enable_ros_bridges.perform(context).strip().lower() not in ('true', '1', 'yes'):
+            return []
         selected_world_name = world_name.perform(context)
         worlds_dir = os.path.join(usv_sim_path, 'worlds')
         world_file = next(
@@ -269,6 +318,7 @@ def generate_launch_description():
         world_name_arg,
         verbose_launch_arg,
         gz_headless_arg,
+        enable_ros_bridges_arg,
         set_resource_path,
         set_model_path,  # 添加GAZEBO_MODEL_PATH设置
         set_plugin_path,  # 注册仿真插件路径（launch context）

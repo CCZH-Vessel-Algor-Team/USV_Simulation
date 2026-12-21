@@ -1,0 +1,9 @@
+# Explicit operator action; adapters must never call this automatically.
+# For authorization, copy the CURRENT authorization_generation from guard state.
+# A stale/retried request cannot renew an active or faulted session.
+bool authorize
+uint64 authorization_generation
+---
+bool success
+uint64 session_id
+string message

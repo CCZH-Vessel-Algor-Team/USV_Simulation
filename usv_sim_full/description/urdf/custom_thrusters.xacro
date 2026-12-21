@@ -8,9 +8,14 @@
   <xacro:arg name="thruster_pos_y_right" default="-1.027135" />  <!-- 右侧推进器横向位置，默认-1.03米 -->
   <xacro:arg name="thruster_pos_z" default="0.318237" />  <!-- 垂直位置，默认0.32米 -->
 
+  <xacro:arg name="px4_hitl_enabled" default="false" />
+  <xacro:arg name="px4_hitl_config" default="" />
+
   <xacro:include filename="$(find usv_sim_full)/description/urdf/thrusters/engine.xacro" />
   <xacro:property name="tilt_cfg" value="${xacro.load_yaml('$(arg vessel_devices_config)') if '$(arg vessel_devices_enabled)' == 'true' else dict()}"/>
   <xacro:property name="tilt_enabled" value="${tilt_cfg.get('thruster_tilt_enabled', False)}"/>
+  <xacro:property name="px4_hitl_enabled" value="${'$(arg px4_hitl_enabled)' == 'true'}"/>
+  <xacro:property name="px4_hitl_cfg" value="${xacro.load_yaml('$(arg px4_hitl_config)') if px4_hitl_enabled else dict()}"/>
   
   <!-- 使用参数定义推进器位置 -->
   <xacro:engine 
@@ -33,7 +38,13 @@
     <xacro:include filename="$(find usv_vessel_devices)/description/thruster_tilt.xacro"/>
     <xacro:tilting_thruster_dynamics ns="${namespace}" side="left"/>
     <xacro:tilting_thruster_dynamics ns="${namespace}" side="right"/>
-    <xacro:thruster_tilt_control ns="${namespace}" cfg="${tilt_cfg}"/>
+    <xacro:if value="${px4_hitl_enabled}">
+      <xacro:include filename="$(find usv_px4_hitl)/description/hitl_thruster_tilt.xacro"/>
+      <xacro:hitl_thruster_tilt_control ns="${namespace}" cfg="${px4_hitl_cfg}" tilt_cfg="${tilt_cfg}"/>
+    </xacro:if>
+    <xacro:unless value="${px4_hitl_enabled}">
+      <xacro:thruster_tilt_control ns="${namespace}" cfg="${tilt_cfg}"/>
+    </xacro:unless>
   </xacro:if>
 
 </robot>

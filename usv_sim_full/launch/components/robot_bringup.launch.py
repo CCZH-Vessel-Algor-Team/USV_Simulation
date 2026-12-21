@@ -166,6 +166,12 @@ def generate_launch_description():
         description='为 true 时本组件各节点恢复 screen + INFO 级日志（默认降噪写入 ~/.ros/log）'
     )
 
+    enable_ros_bridges_arg = DeclareLaunchArgument(
+        'enable_ros_bridges',
+        default_value='true',
+        description='true: start robot parameter_bridge and hull_draft_publisher; false: Gazebo-only native I/O'
+    )
+
     # 获取launch配置
     robot_name = LaunchConfiguration('robot_name')
     urdf_path = LaunchConfiguration('urdf_path')
@@ -190,6 +196,7 @@ def generate_launch_description():
     spawn_wait_timeout_sec = LaunchConfiguration('spawn_wait_timeout_sec')
     gz_world_name = LaunchConfiguration('gz_world_name')
     verbose_launch = LaunchConfiguration('verbose_launch')
+    enable_ros_bridges = LaunchConfiguration('enable_ros_bridges')
 
     # 启动robot_state_publisher - 使用 OpaqueFunction 在运行时读取并转换 URDF 路径
     # 将 session_manager 输出的 model:// URI 还原为 RViz 可识别的 package:// URI
@@ -247,6 +254,10 @@ def generate_launch_description():
                     'wait_timeout_sec': ParameterValue(
                         spawn_wait_timeout_sec, value_type=float
                     ),
+                    'require_ros_clock': (
+                        enable_ros_bridges.perform(context).strip().lower()
+                        in ('true', '1', 'yes')
+                    ),
                 }],
                 **spawn_kw,
             )
@@ -254,6 +265,8 @@ def generate_launch_description():
 
     def launch_unnamespaced_gz_ros_stack(context, *args, **kwargs):
         """避免 PushRosNamespace 对 parameter_bridge 的副作用，保证 /{robot}/odom 等与 YAML 一致。"""
+        if enable_ros_bridges.perform(context).strip().lower() not in ('true', '1', 'yes'):
+            return []
         rn = robot_name.perform(context)
         safe = re.sub(r'[^a-zA-Z0-9_]', '_', rn)
         use_sim_time_val = use_sim_time.perform(context).lower() == 'true'
@@ -487,6 +500,7 @@ def generate_launch_description():
         spawn_wait_timeout_sec_arg,
         gz_world_name_arg,
         verbose_launch_arg,
+        enable_ros_bridges_arg,
         OpaqueFunction(function=launch_spawn_robot_when_ready),
         OpaqueFunction(function=launch_obstacle_spawner),  # 障碍物生成器（条件启动）
         robot_scoped_group,

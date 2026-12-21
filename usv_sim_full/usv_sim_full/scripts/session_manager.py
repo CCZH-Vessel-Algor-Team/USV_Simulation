@@ -614,6 +614,13 @@ def compile_xacro_to_urdf(
     devices_path = generate_vessel_devices_config(robot_config, session_dir, urdf_filename)
     if devices_path:
         cmd.extend(['vessel_devices_enabled:=true', f'vessel_devices_config:={devices_path}'])
+    # Ordinary simulation, SITL and real-boat profiles have no px4_hitl key,
+    # so they never import or select the optional HITL package.
+    if 'px4_hitl' in robot_config:
+        from usv_px4_hitl_config.hitl_config import write_px4_hitl_config
+        hitl_path = write_px4_hitl_config(robot_config, session_dir, urdf_filename)
+        if hitl_path:
+            cmd.extend(['px4_hitl_enabled:=true', f'px4_hitl_config:={hitl_path}'])
 
     # 多船时关闭 VRX DetachableJoint（否则多实例争抢 platform，常见现象为 Gazebo 仅一条船）
     if xacro_template == 'wamv_no_battery.urdf.xacro' and multi_vehicle_session:

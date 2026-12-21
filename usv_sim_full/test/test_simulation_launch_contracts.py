@@ -241,6 +241,7 @@ def test_rviz_override_is_independent_of_headless(main_launch, yaml_rviz, overri
     assert len(rviz) == int(expected)
     infra = next(arguments for arguments in includes if 'world_name' in arguments)
     assert infra['gz_headless'] == headless
+    assert infra['hitl_realtime_pacing'] == 'false'
 
 
 @pytest.mark.parametrize('override,later_value', [('true', 'false'), ('false', 'true')])
@@ -292,6 +293,39 @@ def test_headless_cli_uses_egl_and_leaves_default_gui_unchanged(monkeypatch, tmp
     assert commands[0] == ['ruby', '$(which gz)', 'sim', *server_args, '--force-version', '8']
     if not offscreen:
         assert commands[1] == ['ruby', '$(which gz)', 'sim', '-g', '--force-version', '8']
+    else:
+        context.launch_configurations['enable_ros_bridges'] = 'false'
+        server, = callbacks['launch_gazebo_with_selected_world'](context)
+        assert shlex.split(server.cmd[2]) == ['exec', *commands[0]]
+
+
+def test_hitl_pacing_stages_world_without_changing_physics_step(monkeypatch, tmp_path):
+    import xml.etree.ElementTree as ET
+
+    module = _load_launch('infra_hitl_timing_contract', 'launch/components/infra_sim.launch.py')
+    plugin = tmp_path / 'lib/libHitlRealtimePacer.so'
+    plugin.parent.mkdir()
+    plugin.touch()
+    monkeypatch.setattr(module, 'get_package_prefix', lambda package: str(tmp_path))
+    source = tmp_path / 'ccs_open_water_crop.sdf'
+    original = (
+        '<sdf version="1.9"><world name="ccs_open_water_crop">'
+        '<physics name="4ms" type="dart"><max_step_size>0.004</max_step_size>'
+        '<real_time_factor>1.0</real_time_factor></physics>'
+        '</world></sdf>'
+    )
+    source.write_text(original)
+    staged = Path(module._stage_hitl_paced_world(str(source)))
+    assert staged != source
+    assert source.read_text() == original
+    world = ET.parse(staged).getroot().find('world')
+    assert world.get('name') == 'ccs_open_water_crop'
+    assert world.findtext('physics/max_step_size') == '0.004'
+    assert world.findtext('physics/real_time_factor') == '0'
+    assert world.find('plugin').attrib == {
+        'filename': str(plugin),
+        'name': 'usv_px4_hitl::HitlRealtimePacer',
+    }
 
 
 @pytest.mark.parametrize('enabled', ['true', 'false'])

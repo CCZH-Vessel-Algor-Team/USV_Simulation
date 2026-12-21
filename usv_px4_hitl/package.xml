@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>usv_px4_hitl</name>
+  <version>0.1.0</version>
+  <description>Gazebo sensor and guarded propulsion adapters for PX4 HITL.</description>
+  <maintainer email="1471072588@qq.com">cczh</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <build_depend>rosidl_default_generators</build_depend>
+  <exec_depend>rosidl_default_runtime</exec_depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>gz-sim8</depend>
+  <depend>gz-plugin2</depend>
+  <depend>gz-transport13</depend>
+  <depend>gz-msgs10</depend>
+  <depend>gz-math7</depend>
+  <depend>vrx_gz</depend>
+  <depend>usv_vessel_devices</depend>
+  <depend>mavros_msgs</depend>
+  <depend>libmavconn</depend>
+  <depend>mavlink</depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>python3-numpy</test_depend>
+  <member_of_group>rosidl_interface_packages</member_of_group>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

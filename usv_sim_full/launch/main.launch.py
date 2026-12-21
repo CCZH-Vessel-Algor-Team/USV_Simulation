@@ -213,6 +213,7 @@ def launch_setup(context, *args, **kwargs):
     enable_radar_mapping = LaunchConfiguration(
         'enable_radar_mapping'
     ).perform(context).strip().lower() in ('true', '1', 'yes')
+    enable_ros_bridges_s = LaunchConfiguration('enable_ros_bridges').perform(context).strip().lower()
 
     with open(config_path, 'r') as f:
         user_config = yaml.safe_load(f)
@@ -344,8 +345,11 @@ def launch_setup(context, *args, **kwargs):
         ]),
         launch_arguments={
             'world_name': world_name,
+            'hitl_realtime_pacing': str(
+                user_config.get('environment', {}).get('hitl_realtime_pacing') is True).lower(),
             'verbose_launch': verbose_s,
             'gz_headless': gz_headless_s,
+            'enable_ros_bridges': enable_ros_bridges_s,
         }.items()
     )
 
@@ -425,6 +429,7 @@ def launch_setup(context, *args, **kwargs):
                 'Y': str(pe[5]),
                 'use_sim_time': 'true',
                 'verbose_launch': verbose_s,
+                'enable_ros_bridges': enable_ros_bridges_s,
             }.items()
         )
         launch_items.append(robot_launch)
@@ -612,19 +617,21 @@ def launch_setup(context, *args, **kwargs):
     if launch_rviz:
         launch_items.append(viz_launch)
 
-    scenario_manager_node = Node(
-        package="usv_sim_full",
-        executable="scenario_manager_node",
-        name="scenario_manager_node",
-        parameters=[{
-            "config_path": config_path,
-            "use_sim_time": use_sim_time,
-            "sync_gazebo_pose": True,
-            "gazebo_pose_period_sec": 0.05,
-        }],
-        **quiet_ros_node_kwargs(verbose_s),
-    )
-    launch_items.append(scenario_manager_node)
+    if LaunchConfiguration('enable_scenario_manager').perform(context).strip().lower() in (
+        'true', '1', 'yes'):
+        scenario_manager_node = Node(
+            package="usv_sim_full",
+            executable="scenario_manager_node",
+            name="scenario_manager_node",
+            parameters=[{
+                "config_path": config_path,
+                "use_sim_time": use_sim_time,
+                "sync_gazebo_pose": True,
+                "gazebo_pose_period_sec": 0.05,
+            }],
+            **quiet_ros_node_kwargs(verbose_s),
+        )
+        launch_items.append(scenario_manager_node)
 
     if not external_localization:
         for ship in session_robots:
@@ -830,6 +837,19 @@ def generate_launch_description():
                 'true：存在 maritime_radar 时启动雷达建图和点云转换；'
                 'false：仅启动雷达点云转换，不启动 adaptive_radar_grid_map_node'
             ),
+        ),
+        DeclareLaunchArgument(
+            'enable_ros_bridges',
+            default_value='true',
+            description=(
+                'true：启动仿真侧 ROS-Gazebo 桥接和辅助发布节点；'
+                'false：仅保留 Gazebo 物理/传感器与原生 HITL 通道。'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'enable_scenario_manager',
+            default_value='true',
+            description='是否启动场景管理器节点；离线 HITL 可视化可关闭以减少负载。',
         ),
         OpaqueFunction(function=launch_setup)
     ])

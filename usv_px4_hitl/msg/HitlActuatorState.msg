@@ -1,0 +1,12 @@
+std_msgs/Header header
+uint64 instance_id
+bool input_healthy
+bool faulted
+bool baseline_ready
+bool bound
+uint64 session_id
+uint64 accepted_frames
+uint64 rejected_frames
+uint64 published_frames
+uint64 last_fcu_time_usec
+string reason
