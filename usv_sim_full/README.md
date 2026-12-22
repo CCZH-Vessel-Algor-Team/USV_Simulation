@@ -11,6 +11,18 @@ source install/setup.bash
 
 构建前应确保工作区已包含 `usv_interfaces`、VRX、`usv_mmwave_sim`、`radar_gz_bridge` 及需要使用的导航、感知包。
 
+## M10 外形的 M5 矢量推进试验艇
+
+配套 `usv_bringup` 的 `system_sim_m10_vector.yaml` 选择 `m5_vector` 模式，依赖本版本的 `usv_vessel_devices`。原 M10 与差动模式仍用各自的配置。试验艇保留 M10 三维载体、浮力和传感器；水平面使用 M5 CFD v0.2，适合控制分配试验，未经 M10 实船标定。
+
+矢量模式要求 `vessel_devices.enabled` 和 `thruster_tilt_enabled` 均为真。每个物理步按 Gazebo 已合并固定关节后的链接惯量和当前附件姿态计算整艇质量、重心及艏摇惯量，用于将 M5 的目标加速度转换为作用在 M10 载体原点的力和力矩。此转换采用瞬时锁定关节近似，附件相对运动的反作用由 Gazebo 处理。
+
+`ThrusterTilt` 接收 `/usv_1/thrusters/` 下的 `left/power`、`right/power`（各 0–20 kW）和 `steering_angle`（±28°，输入单位 rad），均为 `std_msgs/msg/Float64`。三个通道都要刷新，任一路超过 0.5 s 仿真时间未更新或收到非有限值时，两桨停推，转向参考回中。功率按 X20 正车曲线独立插值，负值截为零，入水推力随桨盘浸没比例变化。
+
+两侧关节使用同一偏角参考，限速 0.8 rad/s。实际偏角 δ 取两个关节反馈的均值，正值表示推力偏向左舷。平面载荷在 FLU 的 `base_link` 原点合成：`X=(L+R)cosδ`，`Y=(L+R)sinδ`，`N=m5_vector_x·Y+0.715(R−L)cosδ`，L、R 为左右入水推力。纵向位置由 M5 CAD 桨盘中心估算，默认 −3.11872504 m。CFD 数据支持范围为前进阻力 0.5–3 m/s、静态漂角试验 1–3 m/s 和 |β|≤6°，越界继续外推。
+
+`/usv_1/fossen/state`（`Float64MultiArray`）依次为仿真时间、x、y、航向、u、v、r、模型预测的 du/dt、dv/dt、dr/dt、左右入水推力、实际偏角、左右有效功率、推进 X、Y、N 及限速后偏角参考。功率单位 kW，其余采用 SI，角度为 rad。
+
 ## 启动
 
 ```bash

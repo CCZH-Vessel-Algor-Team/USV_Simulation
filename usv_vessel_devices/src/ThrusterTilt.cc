@@ -36,6 +36,7 @@
 #include "usv_vessel_devices/ThrusterTiltControl.hh"
 #include "usv_vessel_devices/ThrusterTiltLimits.hh"
 #include "usv_vessel_devices/PropulsionPhysics.hh"
+#include "M5Vector.hh"
 #include "usv_vessel_devices/msg/thruster_tilt_state.hpp"
 #include "usv_vessel_devices/srv/set_thruster_tilt.hpp"
 
@@ -80,7 +81,7 @@ public:
 
   void Configure(const gz::sim::Entity &entity,
     const std::shared_ptr<const sdf::Element> &sdf,
-    gz::sim::EntityComponentManager &, gz::sim::EventManager &) override
+    gz::sim::EntityComponentManager &ecm, gz::sim::EventManager &) override
   {
     try
     {
@@ -104,6 +105,12 @@ public:
       rclcpp::NodeOptions options;
       options.context(context_).use_global_arguments(false);
       node_ = std::make_shared<rclcpp::Node>("thruster_tilt", "/" + ns_ + "/devices", options);
+      if (sdf->HasElement("m5_vector_x"))
+      {
+        vector_ = std::make_unique<M5Vector>(model_, ecm, *node_, ns_,
+          sdf->Get<double>("m5_vector_x"), sdf->Get<double>("steering_limit"));
+        gzmsg << "M5 CFD v0.2: independent X20 power and linked steering enabled\n";
+      }
       publisher_ = node_->create_publisher<msg::ThrusterTiltState>(
         "thrusters/state", rclcpp::QoS(1).reliable().transient_local());
       diagnostics_ = node_->create_publisher<std_msgs::msg::Float64MultiArray>(
@@ -116,19 +123,19 @@ public:
         auto &side = sides_[i];
         side.name = names[i];
         side.jointName = ns_ + "/" + side.name + "_tilt_joint";
-        side.inputTopic = "/" + ns_ + "/thrusters/" + side.name + "/thrust";
+        if (!vector_) side.inputTopic = "/" + ns_ + "/thrusters/" + side.name + "/thrust";
         side.output = transport_.Advertise<gz::msgs::Double>(
           "/" + ns_ + "/devices/thrusters/" + side.name + "/thrust_applied");
         side.speedOutput = transport_.Advertise<gz::msgs::Double>(
           "/" + ns_ + "/devices/thrusters/" + side.name + "/thrust_applied/ang_vel");
-        if (!side.output || !side.speedOutput || !transport_.Subscribe(side.inputTopic,
+        if (!side.output || !side.speedOutput || (!vector_ && !transport_.Subscribe(side.inputTopic,
             std::function<void(const gz::msgs::Double &)>([this, i](const gz::msgs::Double &message)
             {
               std::lock_guard<std::mutex> lock(mutex_);
               // Match the Gazebo native force command limits, independently of tilt.
               sides_[i].command = std::isfinite(message.data()) ?
                 std::clamp(message.data(), -1000.0, 8529.75) : 0.0;
-            })))
+            }))))
           throw std::runtime_error("could not create thruster tilt transport endpoints");
         CreateCommands(side.name, {i});
       }
@@ -158,6 +165,12 @@ public:
   {
     if (!configured_) return;
     std::lock_guard<std::mutex> lock(mutex_);
+    if (vector_ && !info.paused && info.dt.count() > 0)
+    {
+      const auto commands = vector_->Commands(info, ecm);
+      sides_[0].command = commands[0];
+      sides_[1].command = commands[1];
+    }
     for (auto &side : sides_)
     {
       if (side.joint == gz::sim::kNullEntity)
@@ -185,6 +198,8 @@ public:
         UpdateServo(side, info, ecm);
       }
     }
+    if (vector_ && !info.paused && info.dt.count() > 0)
+      vector_->Apply(info, ecm, sides_[0].waterThrust, sides_[1].waterThrust);
   }
 
   void PostUpdate(const gz::sim::UpdateInfo &info,
@@ -212,6 +227,7 @@ public:
       SendThrust(side, info.simTime);
     }
     waveStartTime_ = -1.0;
+    if (vector_) vector_->Reset();
   }
 
 private:
@@ -224,6 +240,7 @@ private:
   void UpdatePropulsion(Outboard &side, const gz::sim::UpdateInfo &info,
     gz::sim::EntityComponentManager &ecm)
   {
+    side.waterThrust = 0.;
     if (!side.thrustEnabled) return;
     simTime_ = std::chrono::duration<double>(info.simTime).count();
     if (waveStartTime_ < 0.0 || simTime_ < waveStartTime_) waveStartTime_ = simTime_;
@@ -236,6 +253,7 @@ private:
     side.waterThrust = side.command * side.immersion;
     side.propSpeed = PropellerSpeed(side.command, 1000.0, 0.004422, diameter_);
     gz::sim::Joint(side.propJoint).SetVelocity(ecm, {side.propSpeed});
+    if (vector_) return;  // The CFD solver owns the complete propulsive wrench.
     gz::sim::Link(side.propLink).AddWorldWrench(ecm, axis * side.waterThrust,
       gz::math::Vector3d::Zero);
   }
@@ -272,7 +290,7 @@ private:
     const auto hinge = gz::sim::worldPose(side.tiltLink, ecm);
     const auto hingeAxis = hinge.Rot().RotateVector(gz::math::Vector3d::UnitY).Normalized();
     double load = 0.0;
-    if (side.propLink != gz::sim::kNullEntity)
+    if (!vector_ && side.propLink != gz::sim::kNullEntity)
     {
       const auto prop = gz::sim::worldPose(side.propLink, ecm);
       const auto force = prop.Rot().RotateVector(gz::math::Vector3d::UnitX) * side.waterThrust;
@@ -354,7 +372,7 @@ private:
 
   void SendThrust(Outboard &side, std::chrono::steady_clock::duration simTime)
   {
-    const double command = side.command;
+    const double command = vector_ ? side.waterThrust : side.command;
     if (command != 0.0 || side.lastPublished != 0.0) side.zeroSince = simTime;
     // Changes (especially inhibition) are sent immediately; refresh at 20 Hz
     // simulation time so late native subscribers also receive the current value.
@@ -408,6 +426,7 @@ private:
   }
 
   gz::sim::Model model_;
+  std::unique_ptr<M5Vector> vector_;
   std::string ns_;
   std::array<Outboard, 2> sides_;
   double upper_{kMaxThrusterTiltAngle}, speed_{0.25}, tolerance_{0.005};

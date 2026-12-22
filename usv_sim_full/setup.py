@@ -10,7 +10,7 @@ setup(
     packages=find_packages(),
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/usv_sim_full']),
-        ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name, ['package.xml', 'README.md']),
         (
             os.path.join('share', package_name, 'config'),
             [f for f in glob('config/*') if os.path.isfile(f)],

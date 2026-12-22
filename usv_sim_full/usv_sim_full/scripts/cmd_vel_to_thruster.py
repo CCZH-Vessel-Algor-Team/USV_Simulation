@@ -134,8 +134,15 @@ class CmdVelToThruster(Node):
         )
         cmd_vel_fallback_topic = '/cmd_vel'
         odom_topic = f'/{self.namespace}/odom'
-        left_thrust_topic = f'/{self.namespace}/thrusters/left/thrust'
-        right_thrust_topic = f'/{self.namespace}/thrusters/right/thrust'
+        self.drive_mode = self.declare_parameter(
+            'drive_mode', 'differential', descriptor=ParameterDescriptor(read_only=True),
+        ).value.strip().lower()
+        if self.drive_mode not in ('differential', 'steerable_pair', 'm5_vector'):
+            raise ValueError('drive_mode must be differential, steerable_pair or m5_vector')
+        vector = self.drive_mode == 'm5_vector'
+        channel = 'power' if vector else 'thrust'
+        left_thrust_topic = f'/{self.namespace}/thrusters/left/{channel}'
+        right_thrust_topic = f'/{self.namespace}/thrusters/right/{channel}'
         left_pos_topic = f'/{self.namespace}/thrusters/left/pos'
         right_pos_topic = f'/{self.namespace}/thrusters/right/pos'
 
@@ -149,8 +156,12 @@ class CmdVelToThruster(Node):
 
         self.left_pub = self.create_publisher(Float64, left_thrust_topic, 10)
         self.right_pub = self.create_publisher(Float64, right_thrust_topic, 10)
-        self.left_pos_pub = self.create_publisher(Float64, left_pos_topic, 10)
-        self.right_pos_pub = self.create_publisher(Float64, right_pos_topic, 10)
+        if vector:
+            self.steering_pub = self.create_publisher(
+                Float64, f'/{self.namespace}/thrusters/steering_angle', 1)
+        else:
+            self.left_pos_pub = self.create_publisher(Float64, left_pos_topic, 10)
+            self.right_pos_pub = self.create_publisher(Float64, right_pos_topic, 10)
 
         self.declare_parameter('control_rate', 20.0)
         self.declare_parameter('max_thrust', 1000.0)
@@ -174,22 +185,22 @@ class CmdVelToThruster(Node):
         self.declare_parameter('thrust_rate_limit', 0.0)
         # Commanded lateral acceleration limit; zero preserves legacy behavior.
         self.declare_parameter('max_turn_lateral_accel', 0.0)
-        # M5 stays differential; M10 uses two parallel steerable thrusters.
-        self.declare_parameter('drive_mode', 'differential')
         self.declare_parameter('max_steer_angle', 0.7853981633974483)
         self.declare_parameter('steerable_lever_arm', 3.75)
         self.declare_parameter('steer_rate_limit', 0.0)
         self.declare_parameter('steerable_force_deadband', 0.0)
 
-        drive_mode = (
-            self.get_parameter('drive_mode')
-            .get_parameter_value().string_value.strip().lower()
-        )
-        if drive_mode not in ('differential', 'steerable_pair'):
-            raise ValueError(
-                'drive_mode must be differential or steerable_pair'
-            )
-        self.drive_mode = drive_mode
+        if vector:
+            power = self.declare_parameter('max_power_kw', 20.0).value
+            self._slew = self.declare_parameter('power_slew_kw_s', 50.0).value
+            angle = self.get_parameter('max_steer_angle').value
+            if not (0.0 < power <= 20.0 and 0.0 < angle <= math.pi / 2
+                    and math.isfinite(self._slew) and self._slew > 0):
+                raise ValueError('Invalid M5 vector power, slew or angle limit')
+            self._v_pid = PID(*(self.get_parameter('v_' + k).value for k in ('kp', 'ki', 'kd')),
+                              0.0, power)
+            self._w_pid = PID(*(self.get_parameter('w_' + k).value for k in ('kp', 'ki', 'kd')),
+                              -angle, angle)
         if self.drive_mode == 'steerable_pair':
             max_steer = self.get_parameter('max_steer_angle').value
             lever = self.get_parameter('steerable_lever_arm').value
@@ -285,8 +296,11 @@ class CmdVelToThruster(Node):
         z = Float64(data=0.0)
         self.left_pub.publish(z)
         self.right_pub.publish(z)
-        self.left_pos_pub.publish(z)
-        self.right_pos_pub.publish(z)
+        if getattr(self, 'drive_mode', '') == 'm5_vector':
+            self.steering_pub.publish(z)
+        else:
+            self.left_pos_pub.publish(z)
+            self.right_pos_pub.publish(z)
 
     def odom_callback(self, msg):
         twist = msg.twist.twist
@@ -332,6 +346,25 @@ class CmdVelToThruster(Node):
             return
 
         mode = getattr(self, 'drive_mode', 'differential')
+        if mode == 'm5_vector':
+            if self.desired_v < 0.0 or (self.desired_v == 0.0 and self.desired_w == 0.0):
+                self._publish_zero_thrust()
+                return
+            # FLU: a port turn requires starboard thrust at the stern. A
+            # yaw-only request describes a forward arc, never a pivot turn.
+            speed = self.desired_v if self.desired_v > 0.0 else 0.6
+            power = self._v_pid.update(speed - self.actual_v, dt)
+            steering = -self._w_pid.update(self.desired_w - self.actual_w, dt)
+            if not math.isfinite(power) or not math.isfinite(steering):
+                self._publish_zero_thrust()
+                return
+            step = self._slew * min(dt, 0.1)
+            power = max(self._last_left - step, min(self._last_left + step, power))
+            self._last_left = self._last_right = power
+            self.left_pub.publish(Float64(data=power))
+            self.right_pub.publish(Float64(data=power))
+            self.steering_pub.publish(Float64(data=steering))
+            return
         reverse = self.get_parameter('max_reverse_thrust').value
         min_t = -max_t if reverse < 0 else -min(reverse, max_t)
         if mode == 'steerable_pair':

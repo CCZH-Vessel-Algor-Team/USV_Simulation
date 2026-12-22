@@ -8,6 +8,18 @@ import pytest
 PACKAGE=Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize('devices', ['false', 'true'])
+def test_vector_requires_active_tilt_plugin(tmp_path, devices):
+    xacro = pytest.importorskip('xacro')
+    cfg = tmp_path / 'devices.yaml'
+    cfg.write_text('thruster_tilt_enabled: false\n')
+    with pytest.raises(xacro.XacroException, match='m5_vector requires'):
+        xacro.process_file(str(PACKAGE / 'description/urdf/m10_no_battery.urdf.xacro'),
+                           mappings={'name': 'm10', 'namespace': 'm10', 'm5_vector': 'true',
+                                     'vessel_devices_enabled': devices,
+                                     'vessel_devices_config': str(cfg)})
+
+
 def test_compiled_m10_preserves_a_hydrodynamic_frame_at_the_center_of_mass(tmp_path):
     xacro=pytest.importorskip('xacro')
     document=xacro.process_file(str(PACKAGE/'description/urdf/m10_no_battery.urdf.xacro'),

@@ -46,6 +46,8 @@
   <xacro:arg name="buoyancy_point_z" default="-0.489678768"/>
 
   <!-- 水动力系数；符号与 M5 一致，由插件内部转为 SNAME 定义。 -->
+  <xacro:arg name="m5_vector" default="false"/>
+  <xacro:arg name="m5_vector_x" default="-3.11872504"/>
   <xacro:arg name="xDotU" default="0.0"/>
   <xacro:arg name="yDotV" default="0.0"/>
   <xacro:arg name="nDotR" default="0.0"/>
@@ -152,17 +154,24 @@
   <xacro:include filename="$(find usv_sim_full)/description/urdf/m10_devices.xacro"/>
   <xacro:property name="m10_cfg" value="${xacro.load_yaml('$(arg vessel_devices_config)') if '$(arg vessel_devices_enabled)' == 'true' else dict()}"/>
   <xacro:property name="m10_tilt_enabled" value="${m10_cfg.get('thruster_tilt_enabled', False)}"/>
+  <xacro:if value="$(arg m5_vector)">
+    <xacro:unless value="${m10_tilt_enabled}">
+      ${xacro.fatal('m5_vector requires vessel_devices.enabled and thruster_tilt_enabled')}
+    </xacro:unless>
+  </xacro:if>
   <xacro:m10_engine side="left" cfg="${m10_cfg}" tilt_enabled="${m10_tilt_enabled}"/>
   <xacro:m10_engine side="right" cfg="${m10_cfg}" tilt_enabled="${m10_tilt_enabled}"/>
   <xacro:if value="${m10_tilt_enabled}">
     <!-- Strong position servos reject the small propeller-axis offset torque
          at high thrust; weak gains let left/right outboards deflect
          differently and couple yaw into roll. -->
+    <xacro:unless value="$(arg m5_vector)">
     <xacro:tilting_thruster_dynamics ns="${namespace}" side="left"
       use_velocity_commands="false" p_gain="1500.0" i_gain="0.0" d_gain="65.0" cmd_max="1000.0" cmd_min="-1000.0"/>
     <xacro:tilting_thruster_dynamics ns="${namespace}" side="right"
       use_velocity_commands="false" p_gain="1500.0" i_gain="0.0" d_gain="65.0" cmd_max="1000.0" cmd_min="-1000.0"/>
-    <xacro:thruster_tilt_control ns="${namespace}" cfg="${m10_cfg}" propeller_diameter="0.26"/>
+    </xacro:unless>
+    <xacro:thruster_tilt_control ns="${namespace}" cfg="${m10_cfg}" propeller_diameter="0.26" vector_mode="$(arg m5_vector)"/>
   </xacro:if>
   <xacro:unless value="${m10_tilt_enabled}">
     <xacro:include filename="$(find wamv_gazebo)/urdf/thruster_layouts/wamv_gazebo_thruster_config.xacro"/>
@@ -241,22 +250,27 @@
       <xDotU>${-float('$(arg xDotU)')}</xDotU>
       <yDotV>${-float('$(arg yDotV)')}</yDotV>
       <nDotR>${-float('$(arg nDotR)')}</nDotR>
+      <xacro:unless value="$(arg m5_vector)">
       <xU>${-float('$(arg xU)')}</xU>
       <xUabsU>${-float('$(arg xUU)')}</xUabsU>
       <yV>${-float('$(arg yV)')}</yV>
       <yVabsV>${-float('$(arg yVV)')}</yVabsV>
+      </xacro:unless>
       <zW>${-float('$(arg zW)')}</zW>
       <kP>${-float('$(arg kP)')}</kP>
       <kPabsP>${-float('$(arg kPP)')}</kPabsP>
       <mQ>${-float('$(arg mQ)')}</mQ>
       <mQabsQ>${-float('$(arg mQQ)')}</mQabsQ>
+      <xacro:unless value="$(arg m5_vector)">
       <nR>${-float('$(arg nR)')}</nR>
       <nRabsR>${-float('$(arg nRR)')}</nRabsR>
+      </xacro:unless>
       <disable_added_mass>true</disable_added_mass>
       <disable_coriolis>true</disable_coriolis>
       <default_current>0 0 0</default_current>
     </plugin>
 
+    <xacro:unless value="$(arg m5_vector)">
     <plugin filename="libUSVWind.so" name="vrx::USVWind">
       <wind_obj>
         <name>$(arg namespace)</name>
@@ -273,6 +287,7 @@
       <topic_wind_speed>/vrx/debug/wind/speed</topic_wind_speed>
       <topic_wind_direction>/vrx/debug/wind/direction</topic_wind_direction>
     </plugin>
+    </xacro:unless>
   </gazebo>
 
   <!-- ===== 传感器与可选附件 ===== -->

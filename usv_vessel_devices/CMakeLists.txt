@@ -34,7 +34,7 @@ target_link_libraries(VesselDevices gz-sim8::gz-sim8 gz-plugin2::register ${type
 add_library(ThrusterTilt SHARED src/ThrusterTilt.cc)
 target_include_directories(ThrusterTilt PRIVATE include)
 ament_target_dependencies(ThrusterTilt rclcpp std_msgs)
-target_link_libraries(ThrusterTilt gz-sim8::gz-sim8 gz-plugin2::register
+target_link_libraries(ThrusterTilt Eigen3::Eigen gz-sim8::gz-sim8 gz-plugin2::register
   gz-transport13::gz-transport13 gz-msgs10::gz-msgs10 vrx_gz::Waves ${typesupport})
 target_include_directories(ThrusterTilt PRIVATE ${vrx_gz_DIR}/../../../include)
 install(TARGETS VesselDevices ThrusterTilt LIBRARY DESTINATION lib)

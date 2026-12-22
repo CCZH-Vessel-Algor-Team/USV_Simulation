@@ -68,6 +68,28 @@ def controller(monkeypatch):
     return node, clock
 
 
+def test_vector_equal_power_common_steering_and_timeout(controller):
+    node, clock = controller
+    node.drive_mode = 'm5_vector'
+    del node.left_pos_pub, node.right_pos_pub  # No independent steering publishers in this mode.
+    node._v_pid = thruster.PID(30., 8., 0., 0., 20.)
+    node._w_pid = thruster.PID(7.5, 0.7, 0., -0.48, 0.48)
+    node._slew = 50.
+    node.steering_pub = Mock()
+    node.odom_callback(Odometry())
+    node.cmd_callback(command())
+    clock.ros += 0.02
+    node.control_loop()
+    assert node.left_pub.publish.call_args.args[0].data == pytest.approx(1.)
+    assert node.right_pub.publish.call_args == node.left_pub.publish.call_args
+    assert node.steering_pub.publish.call_args.args[0].data < 0.
+    clock.steady += 0.6
+    node.odom_callback(Odometry())
+    node.control_loop()
+    for publisher in (node.left_pub, node.right_pub, node.steering_pub):
+        assert publisher.publish.call_args.args[0].data == 0.
+
+
 def accumulate_pid_memory(node, clock):
     for _ in range(10):
         clock.steady += 0.05

@@ -46,10 +46,14 @@
     </gazebo>
   </xacro:macro>
 
-  <xacro:macro name="thruster_tilt_control" params="ns cfg propeller_diameter:=0.2">
+  <xacro:macro name="thruster_tilt_control" params="ns cfg propeller_diameter:=0.2 vector_mode:=false">
     <gazebo>
       <plugin filename="libThrusterTilt.so" name="usv_vessel_devices::ThrusterTilt">
         <namespace>${ns}</namespace>
+        <xacro:if value="${vector_mode}">
+          <m5_vector_x>$(arg m5_vector_x)</m5_vector_x>
+          <steering_limit>$(arg thruster_steer_max_angle)</steering_limit>
+        </xacro:if>
         <max_angle>${cfg['thruster_tilt_max_angle']}</max_angle>
         <speed>${cfg['thruster_tilt_speed']}</speed>
       <tolerance>${cfg['thruster_tilt_tolerance']}</tolerance>

@@ -6,6 +6,19 @@
 
 namespace usv_vessel_devices
 {
+struct PlanarLoad
+{
+  double surge, sway, yaw;
+};
+
+// M5 FLU: left/right y = +/-0.715 m. Both propellers share the measured angle.
+inline PlanarLoad M5VectorLoad(double left, double right, double angle, double x)
+{
+  const double c = std::cos(angle);
+  const double sway = (left + right) * std::sin(angle);
+  return {(left + right) * c, sway, x * sway + 0.715 * (right - left) * c};
+}
+
 // Area of a circular actuator disk below a locally horizontal free surface.
 // verticalRadius is the projection of its radius onto the world vertical.
 inline double SubmergedDiskFraction(double depth, double verticalRadius)
