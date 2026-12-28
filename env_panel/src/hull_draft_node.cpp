@@ -22,6 +22,7 @@ public:
     draft_topic_ = declare_parameter<std::string>("draft_topic", "~/draft");
     fluid_level_ = declare_parameter<double>("fluid_level", 0.0);
     hull_radius_ = declare_parameter<double>("hull_radius", 0.213);
+    point_z_ = declare_parameter<double>("point_z", 0.0);
     front_x_ = declare_parameter<double>("front_x", 0.6);
     aft_x_ = declare_parameter<double>("aft_x", -1.4);
     port_y_ = declare_parameter<double>("port_y", 1.03);
@@ -55,7 +56,9 @@ private:
     // This is the Z row of the body-to-world rotation used by Surface.cc.
     const double r20 = 2.0 * (q.x * q.z - q.w * q.y);
     const double r21 = 2.0 * (q.y * q.z + q.w * q.x);
-    const double point_world_z = odom.pose.pose.position.z + r20 * point.x + r21 * point.y;
+    const double r22 = 1.0 - 2.0 * (q.x * q.x + q.y * q.y);
+    const double point_world_z = odom.pose.pose.position.z + r20 * point.x +
+      r21 * point.y + r22 * point_z_;
     return std::clamp(fluid_level_ - point_world_z, 0.0, hull_radius_);
   }
 
@@ -92,6 +95,7 @@ private:
   std::string draft_topic_;
   double fluid_level_{0.0};
   double hull_radius_{0.213};
+  double point_z_{0.0};
   double front_x_{0.6};
   double aft_x_{-1.4};
   double port_y_{1.03};

@@ -1,0 +1,361 @@
+{
+  "submerged_volume_m3": 6.411098125900471,
+  "center_buoyancy_m": [
+    -1.2122956664511364,
+    -0.00020879192606217557,
+    -0.20110518499127317
+  ],
+  "waterplane_area_m2": 18.686244588186998,
+  "center_flotation_m": [
+    -1.0901117507092912,
+    -0.00024138731894757112
+  ],
+  "waterplane_Ixx_m4": 8.135903803466968,
+  "waterplane_Iyy_m4": 101.80385900338388,
+  "density_kg_m3": 1025.0,
+  "displacement_kg": 6571.375579047983,
+  "surface_length_m": 9.804,
+  "surface_radius_m": 1.1721734032722537,
+  "sample_depth_m": 0.48967876811362276,
+  "sample_x_std_m": 2.334108852943487,
+  "sample_y_std_m": 0.6598449358297473,
+  "waterplane_method": "convex hull of CAD waterline intersections",
+  "reference_length_m": 10.32,
+  "reference_draft_m": 0.6,
+  "note": "Geometric displacement at draft 0.6 m; register tonnages are not mass; no measured loading/CG or sea trials.",
+  "mass": 6530.51558,
+  "ixx": 5853.5,
+  "iyy": 43034.8,
+  "izz": 48868.3,
+  "cog_x": -1.1972461,
+  "cog_z": 0.4961706,
+  "hull_length": 9.804,
+  "hull_radius": 1.172173403,
+  "fluid_density": 1025.0,
+  "fluid_level": 0.0,
+  "buoyancy_center_x": -1.212296,
+  "buoyancy_half_length": 2.358389,
+  "buoyancy_half_beam": 0.731028,
+  "buoyancy_point_z": -0.489678768,
+  "estimated_total_cog_m": [
+    -1.2122956664511364,
+    0,
+    0.5
+  ],
+  "estimated_GM_roll_m": 0.5679291744421571,
+  "inertia_kg_m2": [
+    5853.5,
+    43034.8,
+    48868.3
+  ],
+  "dimensions": {
+    "length_m": 10.32,
+    "beam_m": 2.86,
+    "moulded_depth_m": 1.58,
+    "full_load_draft_m": 0.6,
+    "gross_tonnage": 8,
+    "net_tonnage": 2,
+    "tonnage_note": "User supplied register tonnages; not mass or displacement."
+  },
+  "inertia_basis": "Estimated radii of gyration from supplied L/B/D; no measured mass distribution.",
+  "articulated_and_sensor_masses": [
+    {
+      "link": "usv_1/left_tilt_link",
+      "mass": 0.2,
+      "position": [
+        -4.945257959812494,
+        0.6202656280583687,
+        0.45102039798251525
+      ]
+    },
+    {
+      "link": "usv_1/left_engine_link",
+      "mass": 15.0,
+      "position": [
+        -4.945257959812494,
+        0.6202656280583687,
+        0.45102039798251525
+      ]
+    },
+    {
+      "link": "usv_1/left_propeller_link",
+      "mass": 0.5,
+      "position": [
+        -5.523626531823472,
+        0.6186334949019311,
+        -0.426282034144731
+      ]
+    },
+    {
+      "link": "usv_1/right_tilt_link",
+      "mass": 0.2,
+      "position": [
+        -4.945257959812494,
+        -0.6202656280583687,
+        0.45102039798251525
+      ]
+    },
+    {
+      "link": "usv_1/right_engine_link",
+      "mass": 15.0,
+      "position": [
+        -4.945257959812494,
+        -0.6202656280583687,
+        0.45102039798251525
+      ]
+    },
+    {
+      "link": "usv_1/right_propeller_link",
+      "mass": 0.5,
+      "position": [
+        -5.523626531823472,
+        -0.6186334949019311,
+        -0.426282034144731
+      ]
+    },
+    {
+      "link": "usv_1/hydrodynamics_link",
+      "mass": 0.1,
+      "position": [
+        -1.1972865,
+        0.0,
+        0.4961706
+      ]
+    },
+    {
+      "link": "usv_1/front_lidar_link",
+      "mass": 0.1,
+      "position": [
+        1.45,
+        0.0,
+        2.663854146221884
+      ]
+    },
+    {
+      "link": "usv_1/front_cam_link",
+      "mass": 0.1,
+      "position": [
+        1.88,
+        0.0,
+        2.663854146221884
+      ]
+    },
+    {
+      "link": "usv_1/left_cam_link",
+      "mass": 0.1,
+      "position": [
+        1.4,
+        0.9,
+        2.4838541462218844
+      ]
+    },
+    {
+      "link": "usv_1/right_cam_link",
+      "mass": 0.1,
+      "position": [
+        1.4,
+        -0.9,
+        2.4838541462218844
+      ]
+    },
+    {
+      "link": "usv_1/payload_gimbal_mount_link",
+      "mass": 1.8,
+      "position": [
+        1.0533333333333332,
+        -0.6,
+        2.649522560925785
+      ]
+    },
+    {
+      "link": "usv_1/payload_gimbal_yaw_link",
+      "mass": 0.2,
+      "position": [
+        1.2,
+        -0.6,
+        2.85
+      ]
+    },
+    {
+      "link": "usv_1/payload_gimbal_roll_link",
+      "mass": 0.15,
+      "position": [
+        1.2,
+        -0.6,
+        2.79
+      ]
+    },
+    {
+      "link": "usv_1/payload_gimbal_pitch_link",
+      "mass": 0.2,
+      "position": [
+        1.25,
+        -0.6,
+        2.77
+      ]
+    },
+    {
+      "link": "usv_1/payload_gimbal_camera_link",
+      "mass": 0.15,
+      "position": [
+        1.31,
+        -0.6,
+        2.77
+      ]
+    },
+    {
+      "link": "usv_1/imu_sensor_link",
+      "mass": 0.01,
+      "position": [
+        1.0,
+        0.0,
+        1.4
+      ]
+    },
+    {
+      "link": "usv_1/gps_sensor_link",
+      "mass": 0.01,
+      "position": [
+        -0.6,
+        1.1,
+        2.4438541462218843
+      ]
+    },
+    {
+      "link": "usv_1/mag_sensor_link",
+      "mass": 0.02,
+      "position": [
+        1.0,
+        0.0,
+        1.45
+      ]
+    },
+    {
+      "link": "usv_1/baro_sensor_link",
+      "mass": 0.02,
+      "position": [
+        1.0,
+        0.0,
+        1.5
+      ]
+    },
+    {
+      "link": "usv_1/mari_radar_base_link",
+      "mass": 0.5,
+      "position": [
+        0.597550994956288,
+        -0.58,
+        3.503854146221884
+      ]
+    },
+    {
+      "link": "usv_1/mari_radar_antenna_link",
+      "mass": 0.3,
+      "position": [
+        0.597550994956288,
+        -0.58,
+        3.503854146221884
+      ]
+    },
+    {
+      "link": "usv_1/mmwave_front_link",
+      "mass": 0.15,
+      "position": [
+        2.06,
+        0.0,
+        2.388854146221884
+      ]
+    },
+    {
+      "link": "usv_1/mast_link",
+      "mass": 5.0,
+      "position": [
+        0.6999759700945452,
+        0.0,
+        3.9512490715069033
+      ]
+    },
+    {
+      "link": "usv_1/light_left_front_link",
+      "mass": 0.05,
+      "position": [
+        0.7845163941383362,
+        0.461350679397583,
+        3.3292373418807983
+      ]
+    },
+    {
+      "link": "usv_1/light_right_front_link",
+      "mass": 0.05,
+      "position": [
+        0.7845684885978699,
+        -0.4612664580345154,
+        3.3291791677474976
+      ]
+    },
+    {
+      "link": "usv_1/light_mast_link",
+      "mass": 0.05,
+      "position": [
+        0.7732313275337219,
+        2.1364539861679077e-05,
+        4.348468065261841
+      ]
+    },
+    {
+      "link": "usv_1/light_left_rear_link",
+      "mass": 0.05,
+      "position": [
+        0.8775510191917419,
+        0.4000000059604645,
+        3.043854236602783
+      ]
+    },
+    {
+      "link": "usv_1/light_right_rear_link",
+      "mass": 0.05,
+      "position": [
+        0.8775510191917419,
+        -0.4000000059604645,
+        3.043854236602783
+      ]
+    },
+    {
+      "link": "usv_1/light_roof_left_front_link",
+      "mass": 0.05,
+      "position": [
+        1.899999976158142,
+        0.9200000166893005,
+        2.3838541507720947
+      ]
+    },
+    {
+      "link": "usv_1/light_roof_left_rear_link",
+      "mass": 0.05,
+      "position": [
+        0.6200000047683716,
+        0.9200000166893005,
+        2.3838541507720947
+      ]
+    },
+    {
+      "link": "usv_1/light_roof_right_front_link",
+      "mass": 0.05,
+      "position": [
+        1.899999976158142,
+        -0.9200000166893005,
+        2.3838541507720947
+      ]
+    },
+    {
+      "link": "usv_1/light_roof_right_rear_link",
+      "mass": 0.05,
+      "position": [
+        0.6200000047683716,
+        -0.9200000166893005,
+        2.3838541507720947
+      ]
+    }
+  ],
+  "articulated_mass_total_kg": 40.85999999999998
+}

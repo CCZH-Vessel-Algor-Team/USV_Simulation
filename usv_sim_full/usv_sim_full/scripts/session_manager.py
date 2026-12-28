@@ -399,7 +399,15 @@ def generate_sensors_overlay(
             info_topic_ns = info_topic.lstrip('/')
             sensors_content += f'''
     <xacro:camera_macro name="$(arg namespace)/{sensor_name}" parent_link="$(arg namespace)/{parent_link}" xyz="{xyz}" rpy="{rpy}" topic="$(arg namespace)/{topic_ns}" info_topic="$(arg namespace)/{info_topic_ns}"/>
-'''
+    '''
+        elif sensor_type == 'gimbal':
+            image_topic = sensor.get('image_topic') or f'/sensors/camera/{sensor_name}/image_raw'
+            imu_topic = sensor.get('imu_topic') or f'/sensors/imu/{sensor_name}/data'
+            image_topic_ns = image_topic.lstrip('/')
+            imu_topic_ns = imu_topic.lstrip('/')
+            sensors_content += f'''
+    <xacro:gimbal_macro name="$(arg namespace)/{sensor_name}" parent_link="$(arg namespace)/{parent_link}" xyz="{xyz}" rpy="{rpy}" command_prefix="command/{sensor_name}" image_topic="/$(arg namespace)/{image_topic_ns}" imu_topic="/$(arg namespace)/{imu_topic_ns}" stand_height="{float(sensor.get('stand_height', 0.0))}" stand_mass="{float(sensor.get('stand_mass', 0.0))}" low_poly="{str(bool(sensor.get('low_poly', False))).lower()}" joint_gain_scale="{float(sensor.get('joint_gain_scale', 1.0))}" stand_setback="{float(sensor.get('stand_setback', 0.0))}"/>
+    '''
         elif sensor_type == 'imu':
             topic = sensor.get('override_topic') or '/sensors/imu/data'
             update_rate = sensor.get('update_rate', 100)
@@ -458,6 +466,71 @@ def generate_root_xacro(config_data, session_dir, sensors_overlay_path):
     现在由 compile_xacro_to_urdf 直接处理模板选择。
     """
     return None  # 后续由 compile_xacro_to_urdf 处理
+
+
+def generate_vessel_devices_config(robot_config, session_dir, urdf_filename):
+    """Validate an optional per-boat attachment configuration; old configs stay unchanged."""
+    devices = robot_config.get('vessel_devices', {})
+    if not isinstance(devices, dict):
+        raise ValueError('robot.vessel_devices must be a mapping')
+    enabled = devices.get('enabled', False)
+    if not isinstance(enabled, bool):
+        raise ValueError('vessel_devices.enabled must be a YAML boolean')
+    if not enabled:
+        return None
+    if robot_config.get('xacro_template') not in (
+            'wamv_no_battery.urdf.xacro', 'm10_no_battery.urdf.xacro'):
+        raise ValueError('vessel_devices requires wamv_no_battery.urdf.xacro or m10_no_battery.urdf.xacro')
+    share = get_package_share_directory('usv_vessel_devices')
+    with open(os.path.join(share, 'config', 'devices.yaml'), encoding='utf-8') as stream:
+        defaults = yaml.safe_load(stream)
+    unknown = set(devices) - set(defaults) - {'enabled'}
+    if unknown:
+        raise ValueError(f'Unknown vessel_devices settings: {sorted(unknown)}')
+    settings = {**defaults, **{key: value for key, value in devices.items() if key != 'enabled'}}
+    colors = devices.get('extra_light_colors', {})
+    if not isinstance(colors, dict) or not all(isinstance(name, str) for name in colors):
+        raise ValueError('vessel_devices.extra_light_colors must map lamp names to red/green')
+    if set(colors) - set(defaults['extra_light_colors']):
+        raise ValueError('Unknown extra_light_colors lamp name')
+    settings['extra_light_colors'] = {**defaults['extra_light_colors'], **colors}
+    for key, value in settings.items():
+        if key == 'extra_light_colors':
+            if not all(isinstance(color, str) and color in ('red', 'green') for color in value.values()):
+                raise ValueError('extra_light_colors values must be red or green')
+            continue
+        if key in ('lamp_use_cad', 'mast_use_cad', 'lights_on_mast', 'extra_lights_enabled',
+                   'roof_lights_enabled', 'thruster_tilt_enabled', 'mast_gravity_compensation'):
+            if not isinstance(value, bool):
+                raise ValueError(f'vessel_devices.{key} must be a YAML boolean')
+            continue
+        values = value if key == 'mast_xyz' else [value]
+        if key == 'mast_xyz' and (not isinstance(values, list) or len(values) != 3):
+            raise ValueError('vessel_devices.mast_xyz must contain three coordinates')
+        for number in values:
+            if isinstance(number, bool) or not isinstance(number, (float, int)) or not math.isfinite(number):
+                raise ValueError(f'vessel_devices.{key} must contain finite numbers')
+    for key in ('lamp_radius', 'lamp_scale', 'mast_lamp_scale', 'mast_length', 'mast_radius', 'mast_mass', 'mast_base_mass',
+                 'mast_max_angle', 'mast_speed', 'mast_tolerance', 'mast_effort',
+                 'thruster_tilt_max_angle', 'thruster_tilt_speed',
+                 'thruster_tilt_tolerance', 'thruster_tilt_effort'):
+        if settings[key] <= 0:
+            raise ValueError(f'vessel_devices.{key} must be positive')
+    if settings['mast_max_angle'] > math.pi or settings['mast_tolerance'] >= settings['mast_max_angle']:
+        raise ValueError('Invalid vessel_devices mast angle or tolerance')
+    if settings['front_x'] <= settings['rear_x'] or settings['left_y'] <= settings['right_y']:
+        raise ValueError('vessel_devices requires front_x > rear_x and left_y > right_y')
+    if (settings['thruster_tilt_max_angle'] > math.radians(75.0)
+            or settings['thruster_tilt_tolerance'] >= settings['thruster_tilt_max_angle']):
+        raise ValueError('Invalid vessel_devices thruster tilt angle or tolerance (maximum 75 degrees)')
+    if settings['thruster_tilt_enabled'] and (
+            robot_config.get('thruster_config', 'H') != 'CUSTOM'
+            or robot_config.get('overrides', {}).get('yaml_thruster_generation', False)):
+        raise ValueError('thruster_tilt_enabled requires the CUSTOM thruster layout without YAML generation')
+    path = os.path.join(session_dir, f'{os.path.splitext(urdf_filename)[0]}_devices.yaml')
+    with open(path, 'w', encoding='utf-8') as stream:
+        yaml.safe_dump(settings, stream)
+    return path
 
 
 def compile_xacro_to_urdf(
@@ -537,6 +610,10 @@ def compile_xacro_to_urdf(
         robot_name_arg,
         namespace_arg
     ]
+
+    devices_path = generate_vessel_devices_config(robot_config, session_dir, urdf_filename)
+    if devices_path:
+        cmd.extend(['vessel_devices_enabled:=true', f'vessel_devices_config:={devices_path}'])
 
     # 多船时关闭 VRX DetachableJoint（否则多实例争抢 platform，常见现象为 Gazebo 仅一条船）
     if xacro_template == 'wamv_no_battery.urdf.xacro' and multi_vehicle_session:
@@ -708,6 +785,26 @@ def generate_bridge_config(config_data):
             "direction": "GZ_TO_ROS"
         })
 
+    # Articulated payloads need joint feedback even with external localization.
+    configured_sensors = config_data.get('sensors', [])
+    if isinstance(configured_sensors, dict):
+        configured_sensors = [sensor for group in configured_sensors.values()
+                              for sensor in (group if isinstance(group, list) else [group])
+                              if isinstance(sensor, dict)]
+    has_gimbal = any(sensor.get('enabled', True)
+                     and str(sensor.get('type', '')).lower() == 'gimbal'
+                     for sensor in configured_sensors)
+    if ((config_data.get('robot', {}).get('vessel_devices', {}).get('enabled', False)
+         or has_gimbal)
+            and not config_data.get('visualization', {}).get('enable_telemetry', True)):
+        bridges.append({
+            "ros_topic_name": f"/model/{sanitized_bridge_ns}/joint_state",
+            "gz_topic_name": f"/world/{world_name}/model/{sanitized_bridge_ns}/joint_state",
+            "ros_type_name": "sensor_msgs/msg/JointState",
+            "gz_type_name": "gz.msgs.Model",
+            "direction": "GZ_TO_ROS",
+        })
+
     # 添加推进器控制桥接配置（关键修复！）
     thrusters_config = config_data.get('robot', {}).get('thrusters', {})
     if thrusters_config.get('enabled', True):
@@ -774,8 +871,6 @@ def generate_bridge_config(config_data):
     elif isinstance(sensors_input, list):
         sensors_list = sensors_input
         
-    world_name = config_data.get('environment', {}).get('world_name', 'sydney_regatta')
-
     # 类型映射定义 (ros_type_name, gz_type_name)
     type_mappings = {
         'LIDAR': ('sensor_msgs/msg/PointCloud2', 'gz.msgs.PointCloudPacked', '/points'),
@@ -809,6 +904,31 @@ def generate_bridge_config(config_data):
             
         sensor_name = sensor.get('name', 'sensor')
         sensor_type = str(sensor.get('type', '')).upper()
+
+        if sensor_type == 'GIMBAL':
+            image_topic = sensor.get('image_topic') or f'/sensors/camera/{sensor_name}/image_raw'
+            imu_topic = sensor.get('imu_topic') or f'/sensors/imu/{sensor_name}/data'
+            for axis in ('roll', 'pitch', 'yaw'):
+                bridges.append({
+                    "ros_topic_name": f"/{sanitized_bridge_ns}/gimbal/{sensor_name}/{axis}/cmd_pos",
+                    "gz_topic_name": f"/model/{sanitized_bridge_ns}/command/{sensor_name}/{axis}",
+                    "ros_type_name": "std_msgs/msg/Float64",
+                    "gz_type_name": "gz.msgs.Double",
+                    "direction": "ROS_TO_GZ"
+                })
+            for ros_topic, ros_type, gz_type in (
+                (image_topic, "sensor_msgs/msg/Image", "gz.msgs.Image"),
+                (image_topic.replace('image_raw', 'camera_info'), "sensor_msgs/msg/CameraInfo", "gz.msgs.CameraInfo"),
+                (imu_topic, "sensor_msgs/msg/Imu", "gz.msgs.IMU"),
+            ):
+                bridges.append({
+                    "ros_topic_name": f"/{sanitized_bridge_ns}{ros_topic}",
+                    "gz_topic_name": f"/{sanitized_bridge_ns}{ros_topic}",
+                    "ros_type_name": ros_type,
+                    "gz_type_name": gz_type,
+                    "direction": "GZ_TO_ROS"
+                })
+            continue
 
         if sensor_type in no_bridge_sensor_types:
             continue

@@ -64,6 +64,9 @@ class vrx::Surface::Implementation
   /// \brief Fluid density [kg/m^3].
   public: double fluidDensity = 1000.0;
 
+  // Compatibility opt-in: old models interpreted point offsets from the COM.
+  public: bool pointsRelativeToLinkOrigin = false;
+
   /// \brief The world's gravity [m/s^2].
   public: math::Vector3d gravity;
 
@@ -175,6 +178,9 @@ void Surface::Configure(const sim::Entity &_entity,
     this->dataPtr->fluidDensity = _sdf->Get<double>("fluid_density");
   }
 
+  this->dataPtr->pointsRelativeToLinkOrigin =
+    _sdf->Get<bool>("points_relative_to_link_origin", false).first;
+
   // Parse the optional <points> element.
   this->dataPtr->ParsePoints(_sdf);
 
@@ -282,9 +288,21 @@ void Surface::PreUpdate(const sim::UpdateInfo &_info,
 
     // Apply force at the point.
     // Position is in the link frame and force is in world frame.
+    // Gazebo AddWorldForce takes an offset from COM, while buoyancy sample
+    // locations above are measured from the link origin. Account for nonzero
+    // inertial poses explicitly; retain the legacy convention unless opted in.
+    math::Vector3d forceOffset = bpnt;
+    if (this->dataPtr->pointsRelativeToLinkOrigin)
+    {
+      const auto comPose = this->dataPtr->link.WorldInertialPose(_ecm);
+      if (!comPose)
+        continue;
+      const auto localCom = (*kPose).Rot().Inverse() *
+        ((*comPose).Pos() - (*kPose).Pos());
+      forceOffset -= localCom;
+    }
     this->dataPtr->link.AddWorldForce(_ecm,
-      math::Vector3d(0, 0, kBuoyForce),
-      bpnt);
+      math::Vector3d(0, 0, kBuoyForce), forceOffset);
 
     // Debug output:
     // gzdbg << bpnt.X() << "," << bpnt.Y() << "," << bpnt.Z() << std::endl;

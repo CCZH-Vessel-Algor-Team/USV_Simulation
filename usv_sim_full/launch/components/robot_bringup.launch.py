@@ -23,6 +23,7 @@ from usv_sim_full.model_description import convert_model_uri_to_package_uri
 from copy import deepcopy
 import math
 import re
+import yaml
 
 
 def generate_launch_description():
@@ -262,6 +263,13 @@ def generate_launch_description():
         bridge_path = bridge_config_path.perform(context)
         bridge_on = enable_maritime_radar_bridge.perform(context).lower() == 'true'
         external = IfCondition(external_localization).evaluate(context)
+        draft_params = yaml.safe_load(LaunchConfiguration('hull_draft_params').perform(context)) or {}
+        allowed = {'fluid_level', 'hull_radius', 'point_z', 'front_x', 'aft_x', 'port_y', 'starboard_y'}
+        if not isinstance(draft_params, dict) or not set(draft_params) <= allowed:
+            raise RuntimeError('hull_draft_params contains unsupported parameters')
+        draft_params = {key: float(value) for key, value in draft_params.items()}
+        if not all(math.isfinite(value) for value in draft_params.values()):
+            raise RuntimeError('hull_draft_params must be finite')
         truth_odom_topic = f'/{rn}/source/gazebo/odom' if external else f'/{rn}/odom'
         if external:
             bridge_kw['remappings'] = [
@@ -294,6 +302,7 @@ def generate_launch_description():
                 parameters=[{
                     'odom_topic': truth_odom_topic,
                     'draft_topic': f'/{rn}/hull_draft',
+                    **draft_params,
                     'use_sim_time': use_sim_time_val,
                 }],
                 **odom_kw,
@@ -453,6 +462,9 @@ def generate_launch_description():
 
     return LaunchDescription([
         robot_name_arg,
+        DeclareLaunchArgument(
+            'hull_draft_params', default_value='{}',
+            description='按船配置的静水吃水采样点参数（YAML mapping）'),
         urdf_path_arg,
         bridge_config_path_arg,
         obstacle_layout_path_arg,

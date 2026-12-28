@@ -1,0 +1,74 @@
+{
+  "source": "PX4 CGO3 meshes (BSD-3-Clause)",
+  "native_units": "millimetres; URDF scale remains 0.001",
+  "parts": [
+    {
+      "file": "cgo3_camera_remeshed_v1.stl",
+      "source_sha256": "5f039d32add818c96807c3c2766bd3a2b8e935244f3abfb42fe50633066cc74b",
+      "source_triangles": 14992,
+      "source_center_mm": [
+        -41.814239501953125,
+        -1.5,
+        -164.11886596679688
+      ],
+      "local_center_mm": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "triangles": 3653,
+      "bytes": 182734
+    },
+    {
+      "file": "cgo3_horizontal_arm_remeshed_v1.stl",
+      "source_sha256": "2a47efa7f7015f74c18fa939ab06c6965dfe929a8645ef6300b666f48153b960",
+      "source_triangles": 9999,
+      "source_center_mm": [
+        -21.128759384155273,
+        -0.005435943603515625,
+        -161.97215270996094
+      ],
+      "local_center_mm": [
+        25.0,
+        0.0,
+        0.0
+      ],
+      "triangles": 3457,
+      "bytes": 172934
+    },
+    {
+      "file": "cgo3_mount_remeshed_v1.stl",
+      "source_sha256": "55c30eac7887e9896836a88965038ec3367fdb339e453d2eae5c1fc607d6d166",
+      "source_triangles": 20000,
+      "source_center_mm": [
+        -29.316822052001953,
+        0.0008373260498046875,
+        -90.17916870117188
+      ],
+      "local_center_mm": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "triangles": 998,
+      "bytes": 49984
+    },
+    {
+      "file": "cgo3_vertical_arm_remeshed_v1.stl",
+      "source_sha256": "f354c40dc7714c7961db52e175d73bdfdd71febf4c79ca4ad677e04d63193d3f",
+      "source_triangles": 7998,
+      "source_center_mm": [
+        -7.820808410644531,
+        -0.0005207061767578125,
+        -137.402587890625
+      ],
+      "local_center_mm": [
+        0.0,
+        0.0,
+        -25.0
+      ],
+      "triangles": 2124,
+      "bytes": 106284
+    }
+  ]
+}

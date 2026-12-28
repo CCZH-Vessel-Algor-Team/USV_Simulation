@@ -189,6 +189,7 @@ def test_main_propagation_ownership_and_mmwave_mounts(
     monkeypatch.setattr(main, "session_manager_executable_path", lambda: "/not-executed/session_manager")
     monkeypatch.setattr(main.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=json.dumps(session)))
     monkeypatch.setattr(main, "_append_displays_to_rviz_config", lambda *args: None)
+    monkeypatch.setattr(main, "_append_history_displays", lambda rviz_config_path: None)
     monkeypatch.setattr(main, "load_mmwave_sensor_defaults", lambda *args: {})
     monkeypatch.setattr(main, "load_mmwave_cluster_defaults", lambda *args: {})
     context = _context(
